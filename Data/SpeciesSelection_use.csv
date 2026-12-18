@@ -1,0 +1,42 @@
+﻿Trivialname;WissenschaftlicherName;Prio;Habitat;TrophyLevel;TrophyNiche;Lifestyle;Index_1;AllBirdIndex;Reviere;GBIFocc
+Raufußkauz;Aegolius funereus;;Forest;Carnivore;Vertivore;Insessorial;0;;NA;
+Schreiadler;Clanga pomarina;1;Forest;Carnivore;Vertivore;Generalist;0;0;NA;100
+Weissrueckenspecht;Dendrocopos leucotos;;Forest;Carnivore;Invertivore;Insessorial;0;;NA;670
+Schwarzspecht;Dryocopus martius;1;Forest;Carnivore;Invertivore;Insessorial;ForestBirdIndex;AllBirdIndex;NA;60000
+Sperlingskauz;Glaucidium passerinum;1;Forest;Carnivore;Vertivore;Insessorial;0;;NA;1500
+Wespenbussard;Pernis apivorus;1;Forest;Carnivore;Invertivore;Insessorial;0;;NA;12000
+Dreihzehenspecht;Picoides tridactylus;;Forest;Carnivore;Invertivore;Insessorial;0;;NA;600
+Grauspecht;Picus  canus;1;Forest;Carnivore;Invertivore;Insessorial;ForestBirdIndex;AllBirdIndex;NA;18000
+Bartkauz;Strix nebulosa;;Forest;Carnivore;Vertivore;Insessorial;0;;NA;170
+Habichtskauz;Strix uralensis;;Forest;Carnivore;Vertivore;Insessorial;0;;NA;190
+Brachpieper;Anthus campestris;1;Grassland;Carnivore;Invertivore;Terrestrial;FarmlandBirdIndex;AllBirdIndex;NA;1600
+Weissstorch;Ciconia ciconia;1;Grassland;Carnivore;Omnivore;Terrestrial;FarmlandBirdIndex;AllBirdIndex;NA;NA
+Wiesenweihe;Circus pygargus;;Grassland;Carnivore;Vertivore;Aerial;0;;NA;NA
+Wachtelkoenig;Crex crex;1;Grassland;Carnivore;Omnivore;Terrestrial;0;0;NA;4000
+Wanderfalke;Falco peregrinus;1;Grassland;Carnivore;Vertivore;Aerial;0;0;NA;1200
+Grosstrappe;Otis tarda;;Grassland;Omnivore;Omnivore;Terrestrial;0;0;NA;110
+Eisvogel;Alcedo atthis;1;Riverine;Carnivore;AquaticPredator;Insessorial;0;AllBirdIndex;NA;NA
+Ziegenmelker;Caprimulgus europaeus;1;Shrubland;Carnivore;Invertivore;Aerial;0;;NA;8000
+Sperbergrasmuecke;Curruca nisoria;1;Shrubland;Carnivore;Invertivore;Insessorial;0;;NA;10000
+Ortolan;Emberiza hortulana;1;Shrubland;Omnivore;Omnivore;Generalist;FarmlandBirdIndex;AllBirdIndex;NA;16000
+Rotmilan;Milvus milvus;1;Shrubland;Omnivore;Omnivore;Generalist;0;;NA;15000
+Weissbart Seeschwalbe;Chlidonias hybrida;;Wetland;Carnivore;AquaticPredator;Aerial;0;;NA;600
+Rohrweihe;Circus aeruginosus;1;Wetland;Carnivore;Vertivore;Aerial;0;AllBirdIndex;NA;10000
+Kleinsumpfhuhn;Zapornia parva ;;Wetland;Carnivore;AquaticPredator;Terrestrial;0;0;NA;150
+Purpurreiher;Ardea purpurea ;;Wetland;Carnivore;AquaticPredator;Terrestrial;0;0;NA;50
+Rohrdommel;Botaurus stellaris;1;Wetland;Carnivore;AquaticPredator;Terrestrial;0;0;NA;1100
+Zwergdommel;Botaurus minutus;;Wetland;Carnivore;AquaticPredator;Terrestrial;0;0;NA;290
+Kranich;Grus grus;1;Wetland;Herbivore;Omnivore;Terrestrial;0;AllBirdIndex;NA;8000
+Tuepfelsumpfhuhn;Porzana porzana;1;Wetland;Omnivore;AquaticPredator;Terrestrial;0;0;NA;1500
+Trauerseeschwalbe;Chlidonias niger;;Wetland;;;;;;;
+Schwarzstorch;Ciconia nigra;;Woodland;Carnivore;AquaticPredator;Terrestrial;0;0;NA;700
+Halsbandschnaepper;Ficedula  albicollis;1;Woodland;Carnivore;Invertivore;Insessorial;ForestBirdIndex;AllBirdIndex;NA;NA
+Neuntoeter;Lanius collurio;1;Woodland;Carnivore;Invertivore;Insessorial;FarmlandBirdIndex;AllBirdIndex;NA;NA
+Zwergschnaepper;Ficedula parva;;Woodland;Carnivore;Invertivore;Insessorial;0;0;NA;2200
+Haselhuhn;Tetrastes bonasia;1;Woodland;Herbivore;HerbivoreTerrestrial;Generalist;ForestBirdIndex;AllBirdIndex;;
+Heidelerche;Lullula arborea;1;Woodland;Omnivore;Omnivore;Terrestrial;0;AllBirdIndex;NA;55000
+Schwarzmilan;Milvus migrans;;Woodland;Omnivore;Omnivore;Aerial;0;;NA;9000
+Blaukehlchen;Luscinia svecica;1;Grassland;Carnivore;Invertivore;Generalist;0;AllBirdIndex;;15000
+Goldregenpfeifer;Pluvialis apricaria;1;not found;;;;;AllBirdIndex;;10
+Mittelspecht;Dendrocoptes medius;;;;;;;;;
+Birkhuhn;Tetrao tetrix;;;;;;;;;

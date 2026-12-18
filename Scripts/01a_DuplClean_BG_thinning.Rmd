@@ -1,0 +1,1316 @@
+---
+title: "Duplicate cleaning -  Background sampling and final thinning"
+output: html_notebook
+date: "2026-30-07"
+---
+
+This code contains the removal of duplicate occurence records, the kernel density estimation, thickend background sampling, spatial thinning and the final species selection. As the code runs several hours, I provide the output file for the remaining parts of the SDM workflow.
+
+
+#1 Preparation
+
+## Packages
+
+```{r}
+
+# Packages 
+
+# Data manipulation
+library(tidyverse)
+
+# Spatial data processing
+library(terra) 
+library(sf)
+
+# Parallel processing
+library(MASS)
+library(purrr)
+library(furrr)
+
+
+
+
+```
+
+
+## Loading species and planning unit data
+
+
+```{r}
+
+
+
+load("data/cleaned/gbif_cleaned/SpeciesSelection_cleaned_20152024_03082026.Rdata",verbose=TRUE)
+
+pu_cr_poly_3035 <- vect("data/germ_adm/eea_AdminBoundaries/PlanningUnit_poly_1km_epsg3035_CraftyBased.shp")
+pu_cr_r_3035 <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif")
+
+
+```
+
+
+
+
+
+# 2 Duplicate cleaning
+
+```{r}
+
+(birds_cleaned_coord_cl_list <- split(birds_cleaned_coord_cl, birds_cleaned_coord_cl$species))
+birds_cleaned_coord_cl_list <- lapply(birds_cleaned_coord_cl_list, as.data.frame)
+
+```
+
+
+
+
+```{r}
+
+# Create a function that cleans duplicates
+dupl_clean <- function(df, pu) {
+  
+  df_vect_3035 <- project(terra::vect(df, geom = c("decimalLongitude", "decimalLatitude"), crs = "EPSG:4326"),
+    crs(pu))
+  
+  df_cells <- terra::extract(
+    x = pu, # my ref
+    y = df_vect_3035,
+    cells = TRUE
+  )
+  df_remain_rows <- !duplicated(df_cells$cell)
+  
+  df_dupl_cl <- df[df_remain_rows, ]
+  
+  return(df_dupl_cl)
+}
+
+
+df_duplicate_cleaned <- lapply(birds_cleaned_coord_cl_list, dupl_clean, pu_cr_r_3035)
+
+names(df_duplicate_cleaned) <- paste0(names(birds_cleaned_coord_cl_list), "_duplcl")
+names(df_duplicate_cleaned) <- gsub(" ", "_", names(df_duplicate_cleaned))
+
+```
+
+
+
+
+```{r}
+
+#save(df_duplicate_cleaned,file = "data/cleaned/gbif_cleaned/final/dupl_cleaned.Rdata ")
+
+```
+
+
+```{r}
+load("data/cleaned/gbif_cleaned/final/dupl_cleaned.Rdata",verbose=TRUE)
+```
+
+
+```{r}
+
+
+df_duplcl_list <- list()
+
+for (sp in names(df_duplicate_cleaned) ) {
+  df <- df_duplicate_cleaned[[sp]]
+  df <- df %>% select(species,decimalLatitude,decimalLongitude)
+  names(df) <- c("species","decimalLatitude","decimalLongitude")
+  df_duplcl_list[[sp]] <- df
+  names(df_duplcl_list[sp]) <- sp
+  df_duplcl_list
+}
+
+
+```
+
+
+```{r}
+
+outdir_duplcl <- "output/final/duplicate_cleaned_speciesdata"
+
+for (sp in names(df_duplcl_list)) {
+  df <- df_duplcl_list[[sp]]
+  species_name <- gsub(" ","_",unique(df$species))
+  saveRDS(df, file.path(outdir_duplcl, paste0(species_name, "_duplcl.rds")))
+}
+
+```
+
+
+# 3 Assessment of prevalance
+
+
+```{r}
+
+
+numbers <- lapply(df_duplcl_list, nrow)
+
+
+```
+
+
+
+I calculate the maximal prevelance to ensure, that at least 3x as many background points can be sampled as I have presences.
+The prevelance for the species with most presences should be 0.25 (1/4 of planning unit cells occupied).
+
+
+```{r}
+
+(df_cl_merged <- bind_rows(df_duplcl_list))
+
+```
+
+
+
+```{r}
+
+names(numbers)[which.max(numbers)]
+
+(max_occ_nr <- max(unlist(numbers)))
+
+```
+
+```{r}
+
+(nr_pu_cells <- freq(pu_cr_r_3035,value = 1))
+
+```
+
+```{r}
+
+(max_prev <- max_occ_nr / nr_pu_cells$count) # about 6% of prevalance
+
+```
+
+
+# 4 Thinning and Background point generation
+
+Via Create spatially interpolated density surface raster
+
+
+
+##  4.1 Create presence raster (Step 1)
+
+
+
+```{r}
+
+outdir_presence_raster <- "output/final/pres_raster"
+
+presence_raster <- function(df, pu,sp_name,outdir) {
+  
+  sp_vect <- project(vect(df, # create a terra vector from the df and project the vector to the crs of the planning unit input raster; epsg: 3035
+                  geom = c("decimalLongitude", "decimalLatitude"), 
+                  crs = "epsg:4326"),crs(pu))
+  
+  
+  presence_r <- rasterize(sp_vect, pu, field = 1) # rasterize based on the planning units grid. Every cell that is overlapping with >= 1 point feature from my vector gets a 1, remaining cells stay NA
+  
+  
+  
+  names(presence_r) <- "occ" # name the presence raster layer as occ
+  
+  
+  presence_raster_file <- file.path(outdir, paste0(sp_name, "_pres_r.tif"))
+  writeRaster(presence_r,  presence_raster_file, overwrite = TRUE)
+  return(presence_raster_file) # only names 
+  
+}
+
+
+presence_raster_list <- list()
+
+presence_raster_file <- character(length(df_duplcl_list))
+
+for (i in seq_along(df_duplcl_list)) {
+  df <- df_duplcl_list[[i]]
+  
+  sp_name <- names(df_duplcl_list)[i]  
+
+  presence_raster_list[i] <- presence_raster(df, pu_cr_r_3035,sp_name, outdir_presence_raster)
+  
+  gc()  
+}
+
+```
+
+
+
+
+### 4.1.1 Load and plot
+
+
+```{r}
+
+outdir_presence_raster <- "output/final/pres_raster"
+species_pres_r <- list.files(outdir_presence_raster, pattern = "_duplcl_pres_r\\.tif$") %>%
+  sub("_duplcl_pres_r\\.tif$", "", x = .)
+
+presence_raster_list <- list()
+for (sp in species_pres_r) {
+  presence_raster_list[[sp]] <- terra::rast(file.path(outdir_presence_raster, paste0(sp, "_duplcl_pres_r.tif")))
+}
+
+```
+
+
+
+```{r}
+
+
+
+for (sp in names(presence_raster_list)) {
+  
+  sp_name <- sub("_duplcl_pres_r","",sp)
+  sp_name <- gsub("_"," ",sp_name)
+  
+  plot(pu_cr_r_3035, col = 'grey90',main = sp_name)
+  plot(presence_raster_list[[sp]], col = "red", add = TRUE,pch=19,cex=0.8)
+
+  
+}
+
+```
+
+
+
+
+## 4.2  Create kernel density estimation (Step 3 - Density surface)
+
+
+
+```{r}
+
+kde_from_binary_raster <- function(r, bw, sp_name,outdir) {
+  
+  occ_df <- as.data.frame(r, xy = TRUE, na.rm = TRUE)
+  names(occ_df) <- c("x", "y", "occ") 
+  occ_df <- occ_df[occ_df$occ == 1, c("x", "y")]
+  
+  x_coords <- xFromCol(r, 1:ncol(r)) # get all x coordinates from the raster cell centres
+  y_coords <- yFromRow(r, 1:nrow(r)) # get all y coordinates from the raster cell centres
+  
+  dens <- MASS::kde2d(occ_df$x, occ_df$y,
+              n = c(length(x_coords), length(y_coords)), # along all cells (coordinates) in x and y direction
+              lims = c(range(x_coords), range(y_coords)), # defined by the raster grid
+              h = bw) # defined based on pattern reproduction of presence raster, distance of a points influence in the kde
+  
+  dens_r <- rast(t(dens$z)[nrow(t(dens$z)):1, ], # z is specific output from kde2d: matrix of density values with rows corresponding to x coordinates and columns to y coordinates, t() ensures axis get swapped back to terra raster was  convention
+               extent = ext(r), crs = crs(r))
+  
+  min_pos <- min(dens_r[dens_r > 0], na.rm = TRUE) # get minimal positive value
+  max_val <- global(dens_r, "max", na.rm = TRUE)[1, 1] # get maximal value
+  
+  dens_norm <- (dens_r - min_pos) / (max_val - min_pos) # normalization
+  dens_norm <- mask(dens_norm, pu_cr_poly_3035) 
+  dens_norm_bg <- ifel(dens_norm == 0, 0.1, dens_norm) # set all cells with value of 0 to 0.1, to ensure some sampling probability 
+  dens_norm_bg_1 <- ifel(dens_norm_bg < 0.1, 0.1, dens_norm_bg) # all positive values below 0.1, become 0.1
+  
+
+  kde_file <- file.path(outdir, paste0(sp_name, "_kde.tif"))
+  writeRaster(dens_norm_bg_1, kde_file, overwrite = TRUE)
+  
+
+  rm(dens, dens_r, dens_norm, dens_norm_bg, dens_norm_bg_1, occ_df,sp_name) # cleaning
+  gc() # cleaning
+  
+  return(kde_file)  
+}
+
+
+```
+
+
+
+```{r}
+
+outdir_presence_raster <- "output/final/pres_raster"
+
+species_pres_r <- list.files(outdir_presence_raster, pattern = "_duplcl_pres_r\\.tif$") %>%
+  sub("_duplcl_pres_r\\.tif$", "", x = .)
+
+outdir_kde <- "output/final/kde_raster"
+
+kde_files <- character(length(species_pres_r))
+
+for ( i in seq_along(species_pres_r)) {
+  
+  sp_name <- species_pres_r[i] 
+  
+  r <- terra::rast(file.path(outdir_presence_raster, paste0(sp_name, "_duplcl_pres_r.tif")))
+ # r <- presence_raster_list[[i]]
+  names(r) <- sp_name 
+  
+  kde_files[i] <- kde_from_binary_raster(r, bw = 10000, sp_name,outdir = outdir_kde)
+  
+  gc()  
+}
+
+
+```
+
+
+```{r}
+
+# raster reading
+density_list <- lapply(kde_files, rast)
+names(density_list) <- names(presence_raster_list)
+
+
+```
+
+
+```{r}
+
+# double check if density surface created as intended
+(min <- global(density_list[[1]], "min", na.rm = TRUE))
+(max <- global(density_list[[1]], "max", na.rm = TRUE))
+
+```
+
+
+
+### 4.2.1 Load and plot
+
+```{r}
+
+outdir_kde <- "output/final/kde_raster"
+
+species_kde <- list.files(outdir_kde, pattern = "_kde\\.tif$") %>%
+  sub("_kde\\.tif$", "", x = .)
+
+
+kde_raster_list <- list()
+for (sp in species_kde) {
+  kde_raster_list[[sp]] <- terra::rast(file.path(outdir_kde, paste0(sp, "_kde.tif")))
+}
+
+```
+
+
+
+```{r}
+
+
+for (sp in names(kde_raster_list)) {
+  
+  sp_name <- gsub("_", " ", sp)
+  r <- kde_raster_list[[sp]]
+  
+  plot(r, main = sp_name)
+  
+}
+
+
+```
+
+
+
+## 4.3 Presence point thinning (Step 3)
+
+Creation of density surface was done on the full duplicate cleaneder presence raster, only now we thin the presences.
+
+```{r}
+
+thin <- function(sf_pres, thin_dist = 3000, runs = 5){ 
+  
+  require(sf, quietly = TRUE)
+  require(purrr, quietly = TRUE)
+  require(furrr, quietly = TRUE)
+  
+  sample.vec <- function(x, ...) x[sample(length(x), ...)]
+  
+  
+  # presence thinning
+  sf_pres_buffer <- st_buffer(sf_pres, thin_dist)
+  pres_buff_int <- st_intersects(sf_pres, sf_pres_buffer)
+  pres_buff_int <- setNames(pres_buff_int, 1:length(pres_buff_int))
+  n_int_pres <- map_dbl(pres_buff_int, length)
+  
+  seeds <- sample.int(n = runs)
+  
+  results_pres <- future_map(seeds, function(i){
+    set.seed(i)
+    while(max(n_int_pres) > 1){
+      max_neighbors <- names(which(n_int_pres == max(n_int_pres)))
+      sampled_id <- sample.vec(max_neighbors, 1)
+     pres_buff_int[[sampled_id]] <- NULL
+     pres_buff_int <- map(pres_buff_int, function(x) setdiff(x, as.numeric(sampled_id)))
+      n_int_pres <- map_dbl(pres_buff_int, length)
+    }
+    as.numeric(names(pres_buff_int))
+  }, .options = furrr_options(seed = TRUE))
+  
+  lengths_pres <- map_dbl(results_pres, length)
+  selected_pres <- results_pres[[sample.vec(which(lengths_pres == max(lengths_pres)), 1)]]
+  pres_final_idx <- selected_pres
+  
+  out <- sf_pres[c(pres_final_idx), ]
+  out
+}
+
+
+
+```
+
+
+
+
+
+```{r}
+
+plan(multisession, workers = 4)   # multisession with 4 cores outside of the species loop 
+
+outdir_duplcl <- "output/final/duplicate_cleaned_speciesdata"
+
+outdir_pres_thin <- "output/final/thinned_presences"
+
+
+done_sp <- list.files(outdir_pres_thin, pattern = "_duplcl_thinned_presences\\.rds$") %>%
+  sub("_duplcl_thinned_presences\\.rds$", "", x = .) 
+
+all_sp <- list.files(outdir_duplcl, pattern = "_duplcl\\.rds$") %>%
+  sub("_duplcl\\.rds$", "", x = .)
+
+
+# Get those species that where not processed yet
+remaining_sp <- setdiff(all_sp, done_sp)
+message(length(done_sp), " done, ", length(remaining_sp), " remaining") # check before loop starts, if start at the correct species
+
+for (sp in remaining_sp) {
+  
+  df <- readRDS(file.path(outdir_duplcl, paste0(sp, "_duplcl.rds")))
+  
+  df$occ <- 1 # create occ column, every row is a presence
+  df <- subset(df[, c("occ", "decimalLongitude", "decimalLatitude")])
+  
+  sf_pres <- st_transform(st_as_sf(df, coords = c("decimalLongitude", "decimalLatitude"), crs = 4326),3035) # creates sf object
+ 
+  thinned_presences <- thin(sf_pres, thin_dist = 3000, runs = 10) # applies thinning function with 3000m radius around each point 
+  
+  saveRDS(thinned_presences, file.path(outdir_pres_thin, paste0(sp, "_duplcl_thinned_presences.rds")))
+  
+  
+  rm(df, sf_pres,thinned_presences)
+  gc()
+  
+
+}
+
+plan(sequential)  
+
+
+```
+
+
+### 4.3.1 Load, transform to dfs and plot
+
+```{r}
+
+outdir_pres_thin <- "output/final/thinned_presences"
+
+pres_thinned <- list.files(outdir_pres_thin, pattern = "_duplcl_thinned_presences\\.rds$") %>%
+  sub("_duplcl_thinned_presences\\.rds$", "", x = .)
+
+pres_th_list <- list()
+for (sp in pres_thinned) {
+  pres_th_list[[sp]] <- read_rds((file.path(outdir_pres_thin, paste0(sp, "_duplcl_thinned_presences.rds"))))
+}
+
+```
+
+
+
+```{r}
+
+pres_th_df_list <- list()
+
+for (sp in  names(pres_th_list)) {
+  
+  sf_pres <- pres_th_list[[sp]]
+  
+    coords <- sf::st_coordinates(sf_pres)
+    df <- data.frame(
+    occ = sf::st_drop_geometry(sf_pres)$occ,
+    x   = coords[, "X"],
+    y   = coords[, "Y"]
+  
+    
+  )
+    pres_th_df_list[[sp]] <- df
+    names(pres_th_df_list[sp]) <- sp
+  
+}
+
+```
+
+
+
+```{r}
+
+
+pu_cr_r_3035 <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif")
+
+for (sp in names(pres_th_df_list)) {
+  
+  sp_name <- gsub("_", " ", sp)
+  df <- pres_th_df_list[[sp]]
+  
+  plot(pu_cr_r_3035, col = 'white', main = sp_name)
+  points(df$x[df$occ == 1], df$y[df$occ == 1], col = "red", pch = 19, cex = 0.1)
+  
+  
+}
+
+
+```
+
+
+### 4.3.3 Assess numbers of remaining points
+
+
+```{r}
+
+th_pres_occ_number_list <- list()
+
+for (sp in names(pres_th_df_list)) {
+  
+  df <- pres_th_df_list[[sp]]
+  
+  th_pres_occ_number_list[[sp]] <- nrow(df[df$occ == 1, ])
+  
+  
+}
+
+th_pres_df <- data.frame(
+  species = names(th_pres_occ_number_list),
+  n_occ = unlist(th_pres_occ_number_list)
+)
+
+(th_pres_df <- th_pres_df %>% arrange(desc(n_occ)))
+
+```
+
+
+
+### 4.3.4 Create rasters of the thinned rasters
+
+
+```{r}
+
+outdir_thinned_presence_raster <- "output/final/thinned_pres_raster"
+
+thinned_presence_raster <- function(df, pu,sp_name,outdir) {
+  
+  sp_vect <- vect(df, # create a terra vector from the df and project the vector to the crs of the planning unit input raster; epsg: 3035
+                  geom = c("x", "y"), 
+                  crs = "epsg:3035")
+  
+  
+  presence_r <- rasterize(sp_vect, pu, field = 1) # rasterize based on the planning units grid. Every cell that is overlapping with >= 1 point feature from my vector gets a 1, remaining cells stay NA
+  
+  
+  
+  names(presence_r) <- "occ" # name the presence raster layer as occ
+  
+  
+  thinned_presence_raster_file <- file.path(outdir, paste0(sp_name, "_th_pres_r.tif"))
+  writeRaster(presence_r,  thinned_presence_raster_file, overwrite = TRUE)
+  return(thinned_presence_raster_file) # only names 
+  
+}
+
+
+```
+
+
+
+```{r}
+
+thinned_presence_raster_list <- list()
+
+thinned_presence_raster_file <- character(length(pres_th_df_list))
+
+for (i in seq_along(pres_th_df_list)) {
+  df <- pres_th_df_list[[i]]
+  
+  sp_name <- names(pres_th_df_list)[i]  
+
+  thinned_presence_raster_list[i] <- thinned_presence_raster(df, pu_cr_r_3035,sp_name, outdir_thinned_presence_raster)
+  
+  gc()  
+}
+
+```
+
+
+#### 4.3.4.1 Load and plot
+
+Load rasters first
+
+```{r}
+
+
+outdir_thinned_presence_raster <- "output/final/thinned_pres_raster"
+
+species_th_pres_r <- list.files(outdir_thinned_presence_raster, pattern = "_th_pres_r\\.tif$") %>%
+  sub("_th_pres_r\\.tif$", "", x = .)
+thinned_presence_raster_list <- list()
+for (sp in species_th_pres_r) {
+  thinned_presence_raster_list[[sp]] <- terra::rast(file.path(outdir_thinned_presence_raster, paste0(sp, "_th_pres_r.tif")))
+}
+
+```
+
+
+
+```{r}
+
+for (sp in names(thinned_presence_raster_list)) {
+  
+ # sp_name <- sub("_th_pres_r","",sp)
+  sp_name <- gsub("_"," ",sp)
+  
+  plot(pu_cr_r_3035, col = 'grey90',main = sp_name)
+  plot(thinned_presence_raster_list[[sp]], col = "red", add = TRUE,pch = 19,cex = 0.8)
+
+  
+}
+
+
+```
+
+
+
+## 4.5 Background generation
+
+Note:
+
+The presence rasters provide information on the present point distribution before thinning. 
+
+I do not follow a strict background sampling approach, in which background cells, can also comprise locations of presences, but I will exclude all cells from which I know, that the respective species was observed. Consequently, both presences that remain after the thinning process, as well as those, cells that got excluded during the thinning process are excluded from the background point generation process. By doing, so I rather follow a pseudo-absence approach during sampling. However, I will refer to those points for simplicity as the background.
+The densitiy surface, which serves as the information base for the existing presence sampling bias is based on the kernel density estimiation raster. However the KDE output was normalized between zero and one and the minimum value was set to  0.1 to not totally restrict background sampling to areas adjacent to areas in which presences were sampled. 
+As I aim for a minimum presence prevalence after background thinning of 1/4, I decided to increase the size of the background sample up by the factor two, though I can state that this factor is an arbitrary choice and I decided for this value to find a balance between computational effort and trying to ensure sufficient points after thinning. I consequently sampled6 times as many background points, as I have presences after presence thinning.
+
+The thinning of background points, was done, as for the presences at a 3km distance.
+
+
+
+### 4.5.1 Sampling
+
+Contains two alternative samplings.
+
+1. Pseudp-absence style: Based on the raw (only duplicated cleaned, but not yet thinned raster) -> never_pres_idx -> bg_raw_rows -> zeros bg (bg points in pseudo-absence style) stored in the raw_occ col. Note: Does only contain bg points in cells, that at no processing step contained ever a presence
+
+
+2. Based on the only duplicate cleaned and thinned presence raster. -> non_th_pres_idx -> bg_th_rows -> zeros (bg points) stored in the  occ column Note:  Can contain bg points in cells, with former presences.
+
+
+
+
+```{r}
+
+# This function has no prevalence rule during sampling
+weighted_bg_sampling <- function(occ_dens) {
+  n_presence <- sum(occ_dens$occ == 1, na.rm = TRUE) # number of presence points after 3km spatial thinning
+  
+
+  size <- 6 * n_presence # sample size buffer to ensure prevalnce of 1/3 after thinning
+  
+  
+  non_th_pres_idx <- which(is.na(occ_dens$occ))  # get idx of rows with occ = NA (can also be former presence locations, which were thinned out -> pool of data to sample background from, corresponding to narrow background defintion: points representing the overall accessible environment, including potential presence points (The exclusion of the remaining presences cells is due to computational reasons: I can not duplicate cells)
+  
+  never_pres_idx <- which(is.na(occ_dens$raw_occ)) # get idx of rows with occ = NA (raw_occ contains the occurence from before thinning, so the included idx do not contain any former presence location) -> closer to pseudo-absence concept, as I explictly avoid sampling background/pseudo-absence points from former presence locations
+  
+  prob_weights_th <- occ_dens$sampling_prob[non_th_pres_idx] # extraction of sampling prob values
+  prob_weights_raw <- occ_dens$sampling_prob[never_pres_idx] # extraction of sampling prob values
+  
+  bg_th_rows <- sample(non_th_pres_idx, size = size, prob = prob_weights_th, replace = FALSE) # extraction of bg sample -> can contain former presences -> background style
+  
+  bg_raw_rows <- sample(never_pres_idx,size = size, prob = prob_weights_raw,replace = FALSE) # extraction of bg sample -> no former presences included -> pseudo-absence style
+  #occ_dens$occ_alt <- occ_dens$occ # copy column for alternative bg s ampling
+
+  
+  occ_dens$occ[bg_th_rows] <- 0 # add background points to the occ column
+  occ_dens$raw_occ[bg_raw_rows] <- 0 # add background points to the raw_occ column -> keep in mind to remove all occ == 1 from raw_occ, that are not included as occ == 1 in occ column
+   
+  occ_dens
+  
+  return(occ_dens) 
+}
+
+
+
+```
+
+
+
+```{r}
+
+# Input data paths (object names kept from their creation codes)
+outdir_presence_raster <- "output/final/pres_raster" # duplicate cleaned presence raster (all raster cells with observed presences BEFORE spatial thinning
+
+outdir_kde <- "output/final/kde_raster" # KDE based background sampling probability raster
+
+outdir_thinned_presence_raster <- "output/final/thinned_pres_raster" # 3km thinned presence raster -> target prevalence of 1/3 based on presence size
+
+
+# directory for background raster that will be created through the function weighted_bg_sampling
+outdir_bg <- "output/final/bg_points_th_AND_raw"
+
+
+species_names <- list.files(outdir_presence_raster, pattern = "_duplcl_pres_r\\.tif$") %>%
+  sub("_duplcl_pres_r\\.tif$", "", x = .) # Can be from any of those directories, just to get species names with _
+
+
+
+for (sp in species_names) {
+  
+  presence_raster <- terra::rast(file.path(outdir_presence_raster, paste0(sp, "_duplcl_pres_r.tif")))
+  kde_raster <- terra::rast(file.path(outdir_kde, paste0(sp, "_kde.tif")))
+  thinned_presence_raster <- terra::rast(file.path(outdir_thinned_presence_raster, paste0(sp, "_th_pres_r.tif")))
+  
+  
+  stacked <- c(thinned_presence_raster,  kde_raster,presence_raster)
+  names(stacked) <- c("occ","sampling_prob","raw_occ") # lyr.1 contains the sampling probabilities obtained from the kde-function with minimal prob. of 0.1
+  
+  occ_dens <- as.data.frame(stacked, xy = TRUE, na.rm = FALSE)
+  
+
+  occ_dens <- occ_dens[!is.na(occ_dens$sampling_prob), ]
+  
+  occ_dens_bgs <- weighted_bg_sampling(occ_dens) # 
+  
+  bg_file <- file.path(outdir_bg, paste0(sp, "_bgpoints_thpres_rawpres_based.rds"))
+  saveRDS(occ_dens_bgs, bg_file)
+  
+  
+  rm(presence_raster,kde_raster,thinned_presence_raster,stacked, occ_dens,occ_dens_bgs)
+  gc()
+  
+
+}
+
+```
+
+
+#### 4.5.1.1 Processing of the presence - background point set (Pseudo-absence style only) and saving to RDS
+
+
+```{r}
+
+outdir_bg <- "output/final/bg_points_th_AND_raw"
+
+occ_bg <- list.files(outdir_bg, pattern = "_bgpoints_thpres_rawpres_based\\.rds$") %>%
+  sub("_bgpoints_thpres_rawpres_based\\.rds$", "", x = .)
+
+bg_list <- list()
+for (sp in occ_bg) {
+  
+bg_list[[sp]] <- readRDS(file.path(outdir_bg, paste0(sp, "_bgpoints_thpres_rawpres_based.rds")))
+  
+}
+
+```
+
+
+
+```{r}
+
+# Create a thinned presence and "pseudo absence" column
+outdir_bg <- "output/final/bg_points_th_AND_raw"
+
+
+for (sp in names(bg_list)) {
+  df <- bg_list[[sp]]
+  th_pres_idx <- which(df$occ == 1)
+  pseudoabsence_idx <- which(df$raw_occ == 0) # Column which contains the background points that were sampled based on the unthinned presence raster -> Approach 1 "Pseudo-absence style"
+  df$occ_pseudoabs <- NA
+  df$occ_pseudoabs[th_pres_idx] <- 1
+  df$occ_pseudoabs[pseudoabsence_idx] <- 0
+  df_cl <- df %>% select(x,y,occ,occ_pseudoabs)
+
+  bg_file_cl <- file.path(outdir_bg, paste0(sp, "_bgpoints_thpres_rawpres_based_cleaned.rds"))
+  saveRDS(df_cl, bg_file_cl)
+  rm(df,df_cl)
+}
+
+
+```
+
+
+
+
+#### 4.5.1.2 Load "pseudo-absence style point set and plot
+
+
+```{r}
+
+bg_list_cl <- list()
+for (sp in occ_bg) {
+  
+bg_list_cl[[sp]] <- readRDS(file.path(outdir_bg, paste0(sp, "_bgpoints_thpres_rawpres_based_cleaned.rds")))
+  
+}
+
+
+```
+
+
+```{r}
+
+for (sp in names(bg_list_cl)) {
+  
+  sp_name <- gsub("_", " ", sp)
+  df <- bg_list_cl[[sp]]
+  
+  plot(pu_cr_r_3035, col = 'white', main = sp_name)
+  points(df$x[df$occ_pseudoabs == 1], df$y[df$occ_pseudoabs == 1], col = "red", pch = 19, cex = 0.05)
+  points(df$x[df$occ_pseudoabs == 0], df$y[df$occ_pseudoabs == 0], col = "grey", pch = 19, cex = 0.05)
+  
+  
+}
+
+```
+
+
+
+
+## 4.6 Background thinning
+
+
+
+```{r}
+
+# Thins the background points
+
+thin_bg <- function(sf_bg, thin_dist = 3000, runs = 5){ 
+  
+  require(sf, quietly = TRUE)
+  require(purrr, quietly = TRUE)
+  require(furrr, quietly = TRUE)
+  
+  sample.vec <- function(x, ...) x[sample(length(x), ...)]
+  
+  
+  # presence thinning
+  sf_bg_buffer <- st_buffer(sf_bg, thin_dist) # Creates a 3000m buffer around each bg points
+  bg_buff_int <- st_intersects(sf_bg, sf_bg_buffer) # Gets per point all buffers it overlaps with
+  bg_buff_int <- setNames(bg_buff_int, 1:length(bg_buff_int)) # Lable the buffer indexes of each overlapping buffers per point (equal to point indexes, as we have as many buffers as points, no??)
+  n_int_bg <- map_dbl(bg_buff_int, length) # Get the number of buffers each point is located in
+  
+  seeds <- sample.int(n = runs) # sample n runs time
+  
+  results_bg <- future_map(seeds, function(i){ # 5 runs in total
+    set.seed(i)
+    while(max(n_int_bg) > 1){ # Stop condition: As long as a point overlaps with more than 1 buffer (As long as each point overlaps only with its own buffer)
+      max_neighbors <- names(which(n_int_bg == max(n_int_bg))) # Get the names of overlapping buffers  of the points with the most buffer overlaps
+      sampled_id <- sample.vec(max_neighbors, 1) # Randomly sample one point of those with max neighbours
+     bg_buff_int[[sampled_id]] <- NULL # Deletes the point from bg_buff_int 
+     bg_buff_int <- map(bg_buff_int, function(x) setdiff(x, as.numeric(sampled_id))) # Deletes the entry in the remaining neighbour vectors of bg_buff_int for this index
+      n_int_bg <- map_dbl(bg_buff_int, length) # Update the number of buffers at each point
+    }
+    as.numeric(names(bg_buff_int)) # Set names as numeric again
+  }, .options = furrr_options(seed = TRUE)) 
+  
+  lengths_bg <- map_dbl(results_bg, length) # Get the final number of background points after thinning
+  selected_bg <- results_bg[[sample.vec(which(lengths_bg == max(lengths_bg)), 1)]] # Select the thinning output from the run with most bg points
+  bg_final_idx <- selected_bg
+  
+  out <- sf_bg[c(bg_final_idx), ] # Extract those final indexes from the inputted sf background objects. Lost the presence points from the object, will be added back in the next step.
+  out
+}
+
+
+
+```
+
+
+
+```{r}
+
+# Thinning of the "raw" occ background data:
+plan(multisession, workers = 4)   # multisession with 4 cores outside of the species loop 
+
+outdir_bg <- "output/final/bg_points_th_AND_raw"
+
+outdir_bg_thin_thpresbased <- "output/final/thinned_bg_thpres_based"
+
+
+done_sp <- list.files(outdir_bg_thin_thpresbased, pattern = "_thinned_bgoseudoabs_thpres\\.rds$") %>%
+  sub("_thinned_bgoseudoabs_thpres\\.rds$", "", x = .) 
+
+all_sp <- list.files(outdir_bg, pattern = "_bgpoints_thpres_rawpres_based_cleaned\\.rds$") %>%
+  sub("_bgpoints_thpres_rawpres_based_cleaned\\.rds$", "", x = .)
+
+
+# Get those species that where not processed yet
+remaining_sp <- setdiff(all_sp, done_sp)
+message(length(done_sp), " done, ", length(remaining_sp), " remaining") # check before loop starts, if start at the correct species
+
+#max_prev <- 1/3
+
+for (sp in remaining_sp) {
+  
+  df <- readRDS(file.path(outdir_bg, paste0(sp, "_bgpoints_thpres_rawpres_based_cleaned.rds"))) # "Pseudo-absence" style background set and thinned presences
+  
+  df <- df[, c("occ_pseudoabs", "x", "y")] 
+  
+  df_bg <- df[!is.na(df$occ_pseudoabs) & df$occ_pseudoabs == 0,] # Subsets only background points
+  
+  df_pres <- df[!is.na(df$occ_pseudoabs) & df$occ_pseudoabs == 1,] # Only to later calculate the prevalence
+  n_pres <- nrow(df_pres) # Get number of thinned presences (for prev calculation)
+  
+  sf_bg <- st_as_sf(df_bg, coords = c("x", "y"), crs = 3035) # Creates sf object based on the background points 
+ 
+  thinned_bg <- thin_bg(sf_bg, thin_dist = 3000, runs = 5) # Applies thinning function with 3000m radius around each background point 
+  
+  n_bg <- nrow(thinned_bg) # Get number of thinned background 
+  
+  prev <- n_pres / n_bg 
+  
+  message(sp, ": prevalence = " , prev) # Prints message of prevalence per species, originally combined with stop condition if prev > 1/3, but rule loosend.
+  
+  
+    saveRDS(thinned_bg, file.path(outdir_bg_thin_thpresbased , paste0(sp, "_thinned_bgoseudoabs_thpres.rds"))) # Save the thinned background sf object
+  
+  
+  
+  
+  rm(df,df_bg, df_pres, sf_bg,prev,thinned_bg)
+  gc()
+  
+
+}
+
+plan(sequential)  
+
+
+```
+
+
+## 4.7 Merge with presences
+
+
+The output in outdir_bg_thin_thpresbased only contains the thinned background points, not the thinned presences.
+The presences still need to be extracted from the "outdir_bg"
+
+### 4.7.1 Load and prepare files for merge
+
+```{r}
+
+outdir_bgpa_thin <- "output/final/thinned_final"
+outdir_thpres <- "output/final/bg_points_th_AND_raw" # Contains the thinned presences (and more)
+outdir_bg_thin_thpresbased <- "output/final/thinned_bg_thpres_based" # Contains the sf objects of thinned background points only
+
+
+thinned_pa <- list.files(outdir_bg_thin_thpresbased, pattern = "_thinned_bgoseudoabs_thpres\\.rds$") %>%
+ sub("_thinned_bgoseudoabs_thpres\\.rds$", "", x = .)
+
+thpres <- list.files(outdir_thpres,pattern = "_bgpoints_thpres_rawpres_based\\.rds$") %>%
+  sub("_bgpoints_thpres_rawpres_based\\.rds$", "", x= .)
+
+```
+
+
+
+```{r}
+
+# Load the thinned background
+thinned_list <- list()
+for (sp in thinned_pa) {
+  
+  thinned_list[[sp]] <- readRDS(file.path(outdir_bg_thin_thpresbased, paste0(sp, "_thinned_bgoseudoabs_thpres.rds"))) %>%
+    mutate(
+      occ = occ_pseudoabs
+    ) %>%
+    select(-occ_pseudoabs)
+  
+}
+
+# Load the thinned presences
+thpres_list <- list()
+for (sp in thpres) {
+  thpres_list[[sp]] <- readRDS(file.path(outdir_thpres,paste0(sp,"_bgpoints_thpres_rawpres_based.rds "))) %>%
+    select(-sampling_prob,-raw_occ)
+}
+  
+
+```
+
+
+
+```{r}
+
+# Extract the thinned presences and transform to sf objects
+thpres_sf_list <- lapply(thpres_list,function(x){
+ x_pres <- x[!is.na(x$occ)  & x$occ == 1,] %>%
+    select(x,y,occ)
+ 
+  sf_pres <- st_as_sf(x_pres, coords = c("x", "y"), crs = 3035)
+  sf_pres
+})
+
+names(thpres_sf_list) <- thpres 
+
+
+```
+
+
+
+4.7.2 Bind thinned presences and thinned background and save sf objects
+
+```{r}
+
+# Bind rows of thinned background (pseudo-absence style) and thinned presences sf objects: Same naming and order of objects in both lists
+thinned_final <- Map(bind_rows,thinned_list,thpres_sf_list)
+
+```
+
+
+Write the merged files to folder (sf objects)
+
+```{r}
+
+outdir_bgpa_thin <- "output/final/thinned_final_sf"
+
+
+for (sp in thpres) {
+  sf <- thinned_final[[sp]]
+  write_rds(sf,file.path(outdir_bgpa_thin, paste0(sp, "_thinned_final_sf.rds")))
+}
+
+
+```
+
+
+### 4.7.3 Load the sf objects, transform to df, plot and save dataframes
+
+```{r}
+
+thinned_final_df_list <- list()
+
+for (sp in  names(thinned_final)) {
+  
+  sf_th <- thinned_final[[sp]]
+  
+    coords <- sf::st_coordinates(sf_th)
+    df <- data.frame(
+    occ = sf::st_drop_geometry(sf_th)$occ,
+    x   = coords[, "X"],
+    y   = coords[, "Y"]
+  
+    
+  )
+    thinned_final_df_list[[sp]] <- df
+    names(thinned_final_df_list[sp]) <- sp
+  
+}
+
+```
+
+
+
+```{r}
+
+pu_cr_r_3035 <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif")
+
+
+for (sp in names(thinned_final_df_list)) {
+  
+  sp_name <- gsub("_", " ", sp)
+  df <- thinned_final_df_list[[sp]]
+  
+  plot(pu_cr_r_3035, col = 'white', main = sp_name)
+  points(df$x[df$occ == 1], df$y[df$occ == 1], col = "red", pch = 19, cex = 0.05)
+  points(df$x[df$occ == 0], df$y[df$occ == 0], col = "grey", pch = 19, cex = 0.05)
+  #points(df$x[df$occ == 1], df$y[df$occ == 1], col = "red", pch = 19, cex = 0.05)
+  
+}
+
+```
+
+
+
+```{r}
+
+outdir_bgpa_thin_dfs <- "output/final/thinned_final_df"
+
+for (sp in names(thinned_final) ) {
+  df <- thinned_final_df_list[[sp]]
+  write_rds(df,file.path(outdir_bgpa_thin_dfs , paste0(sp, "_thinned_final_df.rds")))
+}
+
+```
+
+
+# 5 Species selection
+
+## 5.1 Assess prevalence
+
+
+
+
+```{r}
+
+outdir_bgpa_thin_dfs <- "output/final/thinned_final_df"
+
+species <- list.files(outdir_bgpa_thin_dfs <- "output/final/thinned_final_df", pattern = "_thinned_final_df\\.rds$") %>%
+  sub("_thinned_final_df\\.rds$", "", x = .)
+
+
+thinned_list_final <- list()
+for (sp in species) {
+  
+  thinned_list_final[[sp]] <- readRDS(file.path(outdir_bgpa_thin_dfs, paste0(sp, "_thinned_final_df.rds")))
+}
+
+names(thinned_list_final) <- species
+
+
+
+```
+
+
+
+```{r}
+
+ #To get overview
+lapply(thinned_list_final, function(x) {
+  table(x$occ)
+})
+
+
+```
+
+
+
+```{r}
+
+
+occ_number_list <- list()
+bg_number_list <- list()
+
+for (sp in names(thinned_list_final) ){ 
+  
+  df <- thinned_list_final[[sp]]
+  
+  occ_number_list[[sp]] <- nrow(df[df$occ == 1, ])
+  bg_number_list[[sp]]  <- nrow(df[df$occ == 0, ])
+  
+}
+
+occ_number_final_df <- data.frame(
+  species = names(occ_number_list),
+  n_occ_final = unlist(occ_number_list),
+  n_bg_final = unlist(bg_number_list)
+  
+) %>%
+  arrange(desc(n_occ_final))
+
+
+```
+
+```{r}
+
+# Calculation of prevalance per species (ratio from presences to background)
+occ_number_final_df$prevalence_final <- occ_number_final_df$n_occ_final / occ_number_final_df$n_bg_final
+occ_number_final_df
+
+
+```
+
+
+
+## 5.2 Subset species with >= 200 presences
+
+
+```{r}
+
+overview <- occ_number_final_df
+
+
+(prev_table_sel <- overview[overview$n_occ_final >= 200, ])
+
+(species_200occ <- unique(prev_table_sel$species))
+
+```
+
+
+
+```{r}
+
+write.csv(prev_table_sel, "output/final/final_species_data_prevalence.csv",row.names=FALSE)
+
+```
+
+
+
+```{r}
+
+outdir_bgpa_thin_dfs <- "output/final/thinned_final_df"
+
+
+final_species_data <- list()
+
+for (sp in species_200occ ) {
+  
+  final_species_data[[sp]] <- readRDS(file.path(outdir_bgpa_thin_dfs, paste0(sp, "_thinned_final_df.rds")))
+}
+  
+
+#write_rds(final_species_data, "output/final/thinned_final_df/final_species_data.rds")
+
+```
+
+
+
+```{r}
+
+prev_table_sel 
+
+(thinned_list_final <- read_rds("output/final/thinned_final_df/final_species_data.rds"))
+
+```
+
+
+## 5.3 Load and plot
+
+```{r}
+
+(thinned_list_final <- read_rds("output/final/thinned_final_df/final_species_data.rds"))
+
+```
+
+
+```{r}
+
+pu_cr_r_3035 <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif")
+
+
+for (sp in names(thinned_list_final)) {
+  
+  sp_name <- gsub("_", " ", sp)
+  df <- thinned_list_final[[sp]]
+  
+  plot(pu_cr_r_3035, col = 'white', main = sp_name)
+  points(df$x[df$occ == 0], df$y[df$occ == 0], col = "grey", pch = 19, cex = 0.2)
+  points(df$x[df$occ == 1], df$y[df$occ == 1], col = "red", pch = 19, cex = 0.2)
+  
+}
+
+
+for (sp in names(thinned_list_final)) {
+  
+  sp_name <- gsub("_", " ", sp)
+  df <- thinned_list_final[[sp]]
+  
+  plot(pu_cr_r_3035, col = 'white', main = sp_name)
+  points(df$x[df$occ == 1], df$y[df$occ == 1], col = "red", pch = 19, cex = 0.2)
+   points(df$x[df$occ == 0], df$y[df$occ == 0], col = "grey", pch = 19, cex = 0.2)
+  
+}
+
+```
+

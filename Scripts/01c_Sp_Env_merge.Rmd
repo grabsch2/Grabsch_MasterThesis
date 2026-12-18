@@ -1,0 +1,123 @@
+---
+title: "Species-Env merge"
+output: html_notebook
+---
+
+
+
+# 1 Preparation
+
+
+## 1.1 Packages
+
+```{r}
+
+library(terra)
+library(sf)
+library(tidyverse)
+
+```
+
+
+```{r}
+sessionInfo()
+```
+
+
+## 1.2 Load species and environmental data
+
+
+
+
+```{r}
+
+thinned <- readRDS("output/final/thinned_final_df/final_species_data.rds")
+
+env <- rast('data/env/final/predictor_r_stack_15var_pu_19812010.tif')
+
+
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif")# template for resolution and extent
+
+```
+
+```{r}
+
+thinned <- thinned[order(names(thinned))]
+
+```
+
+
+
+# 2 Merge and save
+
+```{r}
+
+
+
+spthinned_env_merge <- function(df, env) {
+  
+  df_vect <- terra::vect(df, geom = c("x", "y"), crs = "EPSG:3035")
+  
+  df_raster <- terra::rasterize(
+    x = df_vect,
+    y = env[[1]],
+    field = "occ"
+)
+
+  names(df_raster) <- "occ"
+
+  thinned_env_r <- c(df_raster,env)
+ 
+   return(thinned_env_r)
+
+}
+
+
+thinned_env_raster <- lapply(thinned, spthinned_env_merge, env)
+
+
+
+```
+
+
+
+
+```{r}
+
+# Write spatial rasters
+sp_env_r_outdir <- "data/thinned/final/raster"
+
+
+for (sp in names(thinned_env_raster)) {
+
+r <- thinned_env_raster[[sp]]
+
+writeRaster(r, file.path(sp_env_r_outdir,paste0(sp,"_env.tif")),overwrite = TRUE)
+
+}
+
+
+```
+
+
+
+```{r}
+
+# Write dataframes
+sp_env_df_outdir <- "data/thinned/final/dataframes"
+
+
+for (sp in names(thinned_env_raster)) {
+
+r <- thinned_env_raster[[sp]]
+df <- as.data.frame(r,xy=TRUE,na.rm = TRUE,cells = TRUE)
+df$landuse <- as.factor(df$landuse)
+df$occ <- as.double(df$occ)
+
+write_rds(df, file.path(sp_env_df_outdir,paste0(sp,"_env.rds")))
+
+}
+
+```
+
+

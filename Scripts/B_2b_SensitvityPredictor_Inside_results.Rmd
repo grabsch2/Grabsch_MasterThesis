@@ -1,0 +1,96 @@
+---
+title: "Priorisation_Sensitivity_Predictor_results.Rmd"
+output: html_notebook
+---
+
+# 1 Preparation
+
+## 1.1 Packages
+
+```{r}
+
+library(terra)
+library(tidyterra)
+library(tidyverse)
+
+```
+
+
+
+## 1.2 Input data
+
+
+### Solutions for the climate-only planning problems
+
+```{r}
+
+prio_sens_raster_path <- 'output/final/PriorisationSolutions/sensitivity/raster'
+p_I_clim_126_s <- rast(file.path(prio_sens_raster_path,"problemI_climOnly_ssp126_solution.tif"))
+p_I_clim_370_s <- rast(file.path(prio_sens_raster_path,"problemI_climOnly_ssp370_solution.tif"))
+
+            
+```
+
+
+### Solutions for the climate-landuse planning problems
+
+```{r}
+prio_main_raster_path <- 'output/final/PriorisationSolutions/main/raster'
+
+p_I_126_s <- rast(file.path(prio_main_raster_path,"problemI_ssp126_solution.tif"))
+p_I_370_s <- rast(file.path(prio_main_raster_path,"problemI_ssp370_solution.tif"))
+
+```
+
+
+### Locked in areas
+
+```{r}
+
+locked_in_126 <- rast("data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb126.tif")
+locked_in_370 <- rast("data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb370.tif")
+
+```
+
+
+# 2 Assess the overlaps
+
+```{r}
+
+
+area_km2 <- function(units) expanse(ifel(units, 1, NA), unit = "km")$area
+
+overlap_prop <- function(clim, climlu, locked) {
+  
+  area_overlap <- area_km2((clim == 1) & (climlu == 1))
+  area_climlu      <- area_km2(climlu == 1) # doesnt matter, if climlu or clim, both same size
+
+  # locked excluded from both numerator and denominator
+  area_locked      <- area_km2(locked == 1)
+  area_overlap_nolock  <- area_overlap - area_locked
+  area_climlu_nolock       <- area_climlu - area_locked
+
+  c(total_prop          = area_overlap    / area_climlu    * 100,
+    excl_locked_prop    = area_overlap_nolock / area_climlu_nolock* 100)
+}
+
+prop_126 <- overlap_prop(p_I_clim_126_s, p_I_126_s, locked_in_126)
+prop_370 <- overlap_prop(p_I_clim_126_s, p_I_370_s, locked_in_370)
+
+prop_126
+prop_370
+
+```
+ total_prop excl_locked_prop 
+        74.02930         68.54474 
+      total_prop excl_locked_prop 
+        70.53767         64.40909 
+        
+
+
+```{r}
+
+save(prop_126,prop_370,file = "output/final/PriorisationSolutions/sensitivity/Overlap_climLu_climOnly_Inside_SSPwise.Rdata")
+
+```
+

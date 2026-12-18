@@ -1,0 +1,317 @@
+
+
+This script contains the sensitvity analysis for the predictor set
+
+## Packages
+
+```{r}
+
+library(prioritizr)
+library(gurobi)
+library(tidyverse)
+
+```
+
+# Planning unit (and costs)
+
+# Input data
+
+## Planning unit (and costs)
+
+```{r}
+
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif") # template for recreating the rasters after processing as dataframes
+
+```
+
+
+```{r}
+
+Cost <- pu # equal costs per cell, cost = 1 
+
+```
+
+
+
+## Locked out (will be excluded)
+
+### Inside scenario
+
+```{r}
+
+locked_out_126_ins <- rast("data/PrioInput/lockedout_problemI_pu_cr_based_3035_correctedthresh_ssp126_InsideScenario.tif") #
+locked_out_370_ins <- rast("data/PrioInput/lockedout_problemI_pu_cr_based_3035_correctedthresh_ssp370_InsideScenario.tif") #
+
+
+```
+
+
+
+
+## Locked in
+
+Carbon rich ecosystems and existing strict protection areas locked in both priorisation scenarios, if they are outside of urban areas.
+
+```{r}
+
+locked_in_126 <- rast("data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb126.tif")
+locked_in_370 <- rast("data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb370.tif")
+
+```
+
+
+
+## Features
+
+
+```{r}
+
+load("results/final/validation_results/mean_ensemble_validation_aucnorm_final_ClimOnly.Rdata",verbose = TRUE)
+species_names <- sort(all_ensemble_auc_clim$species)
+
+```
+
+
+
+```{r}
+
+curr_preds_r_norm_outdir <- "results/final/curr_preds_climOnly/sp_raster/pu_template/normalized"
+all_cur_r <- list.files(curr_preds_r_norm_outdir,pattern = "\\.tif$",full.names = TRUE)
+
+fut_preds_clim_ssptpmean_raster_norm_outdir <- "results/final/fut_preds_climOnly/ssp_tp_mean_fut_preds/sp_raster/normalized"
+all_fut_r <- list.files(fut_preds_clim_ssptpmean_raster_norm_outdir,pattern = "\\.tif$",full.names = TRUE)
+
+
+
+curr_files <- file.path(curr_preds_r_norm_outdir, paste0(species_names,"_current_norm_preds_climOnly.tif"))
+
+
+```
+
+
+### SSP1-2.6 projections
+
+```{r}
+
+ssp126_fut1_files <- file.path(fut_preds_clim_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp126_2041-2070_norm_preds_climOnly.tif"))
+ssp126_fut2_files <- file.path(fut_preds_clim_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp126_2071-2100_norm_preds_climOnly.tif"))
+
+ssp126_climOnly_priofiles <- c(curr_files,ssp126_fut1_files,ssp126_fut2_files)
+
+```
+
+
+
+```{r}
+
+ssp126_climOnly_spp <- terra::rast(ssp126_climOnly_priofiles)
+
+names(ssp126_climOnly_spp) <- c(species_names,
+                paste0(species_names, "_SSP126_Fut1"),
+                paste0(species_names, "_SSP126_Fut2"))
+
+```
+
+### SSP3-7.0 projections
+
+```{r}
+
+ssp370_fut1_files <- file.path(fut_preds_clim_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp370_2041-2070_norm_preds_climOnly.tif"))
+ssp370_fut2_files <- file.path(fut_preds_clim_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp370_2071-2100_norm_preds_climOnly.tif"))
+
+ssp370_climOnly_priofiles <- c(curr_files,ssp370_fut1_files,ssp370_fut2_files)
+
+```
+
+
+
+```{r}
+
+ssp370_climOnly_spp <- terra::rast(ssp370_climOnly_priofiles)
+
+names(ssp370_climOnly_spp) <- c(species_names,
+                paste0(species_names, "_SSP370_Fut1"),
+                paste0(species_names, "_SSP370_Fut2"))
+
+```
+
+
+## Budget
+
+```{r}
+
+budget.area <- round(0.1 * length(cells(pu)))
+
+
+```
+
+
+
+
+## Target
+
+```{r}
+
+# Absolute: current per species as baseline * 0.5
+# Assess contraction vs expansion per species
+targets <- c(rep(0.5, 60)) # r
+
+```
+
+
+## Weights
+
+```{r}
+
+vuln_weights <- c(1,3,3,2,1,1,4,1,1,4,
+                1,3,1,1,2,1,1,1,2,4)
+
+
+
+auc_weights <- all_ensemble_auc_clim$AUC_norm
+
+period_weights <- c(current = 5, near = 3, far = 1)
+#vuln_factor <- round(sp_targets / 0.25)   # length 20
+
+weights <- c(auc_weights * vuln_weights * period_weights["current"],   # current
+             auc_weights * vuln_weights * period_weights["near"],       # near future
+             auc_weights * vuln_weights * period_weights["far"]
+             )# far future
+
+
+```
+
+
+## Formulation
+
+
+### SSP1-2.6 
+
+```{r}
+
+p_I_clim_126 <- problem(pu, ssp126_climOnly_spp) %>% 
+  add_min_shortfall_objective(budget = budget.area) %>%
+  add_feature_weights(weights) %>%     
+  add_locked_out_constraints(locked_out_126_ins) %>% # l only possible because urban is static in CRAFTY
+  add_locked_in_constraints(locked_in_126) %>%
+  add_relative_targets(targets) %>%
+  add_gurobi_solver() # gap = 0.1 if its okt o stay within 10% of optimality
+
+
+```
+
+### SSP3-7.0 
+
+```{r}
+
+p_I_clim_370 <- problem(pu, ssp370_climOnly_spp) %>% 
+  add_min_shortfall_objective(budget = budget.area) %>%
+  add_feature_weights(weights) %>%     
+  add_locked_out_constraints(locked_out_370_ins) %>% # l only possible because urban is static in CRAFTY
+  add_locked_in_constraints(locked_in_370) %>%
+  add_relative_targets(targets) %>%
+  add_gurobi_solver()  # gap = 0.1 if its okt o stay within 10% of optimality
+
+
+```
+
+
+## Solving
+
+### SSP1-2.6 
+
+```{r}
+
+p_I_clim_126_s <- solve(p_I_clim_126)
+
+```
+
+
+### SSP3-7.0 
+
+```{r}
+
+p_I_clim_370_s <- solve(p_I_clim_370)
+
+```
+
+
+## Plot solution
+
+### SSP1-2.6
+
+
+```{r}
+
+plot(p_I_clim_126_s, col = viridisLite::mako(2, direction = -1), legend = FALSE, axes = FALSE)
+legend("bottomright", legend = c("0", "1"), fill = viridisLite::mako(2, direction = -1))
+
+```
+
+
+
+### SSP3-7.0 
+
+
+```{r}
+
+plot(p_I_clim_370_s, col = viridisLite::mako(2, direction = -1), legend = FALSE, axes = FALSE)
+legend("bottomright", legend = c("0", "1"), fill = viridisLite::mako(2, direction = -1))
+
+```
+
+
+
+## Assess solution quantitavily
+
+### SSP1-2.6
+
+
+```{r}
+
+eval_tcov_p_I_clim_126 <- eval_target_coverage_summary(p_I_clim_126, p_I_clim_126_s)
+
+#eval_repr_p_s <- eval_feature_representation_summary(p,p_s) # output is contained in eval_target_coverage_summary()
+```
+
+
+### SSP3-7.0 
+
+```{r}
+
+eval_tcov_p_I_clim_370 <- eval_target_coverage_summary(p_I_clim_370, p_I_clim_370_s)
+
+
+```
+
+
+# Save Clim Only
+
+```{r}
+
+prio_sens_raster_path <- 'output/final/PriorisationSolutions/sensitivity/raster'
+  dir.create(prio_sens_raster_path)
+  
+```
+
+
+
+```{r}
+
+save(eval_tcov_p_I_clim_126,file = 'output/final/PriorisationSolutions/sensitivity/problemI_climOnly_ssp126_solution_evaluation.Rdata')
+save(eval_tcov_p_I_clim_370,file = 'output/final/PriorisationSolutions/sensitivity/problemI_climOnly_ssp370_solution_evaluation.Rdata')
+
+```
+
+
+```{r}
+
+writeRaster(p_I_clim_126_s,filename = file.path(prio_sens_raster_path,"problemI_climOnly_ssp126_solution.tif"),overwrite = TRUE)
+writeRaster(p_I_clim_370_s,filename = file.path(prio_sens_raster_path,"problemI_climOnly_ssp370_solution.tif"),overwrite = TRUE)
+
+```
+
+
+
+
+

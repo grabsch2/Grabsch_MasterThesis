@@ -1,0 +1,33 @@
+CRAFTY_class;Agent Type;Pool_class;Pool_name
+1;Intensive C3 cereal crops;1;Intensive  crops
+2;Intensive C3 oil crops;1;Intensive  crops
+3;Intensive C3 fruit and vegetables;1;Intensive  crops
+4;Intensive C3 starchy roots;1;Intensive  crops
+5;Intensive C4 crops;1;Intensive  crops
+6;Intensive C3/C4 fodder crops;1;Intensive  crops
+7;Extensive C3 cereal crops;2;Extensive crops
+8;Extensive C3 oil crops;2;Extensive crops
+9;Extensive C3 fruit and vegetables;2;Extensive crops
+10;Extensive C3 pulses;2;Extensive crops
+11;Extensive C3 starchy roots;2;Extensive crops
+12;Extensive C4 crops;2;Extensive crops
+13;Extensive C3/C4 fodder crops;2;Extensive crops
+14;Sustainable arable;2;Extensive crops
+15;Intensive pastoral;3;Intensive pastoral
+16;Extensive pastoral;4;Extensive pastoral
+17;Very extensive pastoral;4;Extensive pastoral
+18;Agroforestry;2;Extensive crops
+19;Broadleaf forest (intensive);5;Intensive forest
+20;Conifer forest (intensive);5;Intensive forest
+21;Broadleaf forest (extensive);6;Extensive forest
+22;Conifer forest (extensive);6;Extensive forest
+23;Multifunctional mixed woodland (extensive);6;Extensive forest
+24;Conserved Woodland;7;Conserved forest
+25;Bioenergy Gen. 1 (intensive);1;Intensive crops
+26;Bioenergy Gen. 2 (intensive);5;Intensive forest
+27;Dedicated solar farm;3;Intensive pastoral
+28;Agrovoltaic farm;2;Extensive crops
+29;Peatland;8;Peatland
+30;Urban;9;Urban
+31;Unmanaged;10;Unmanaged
+32;Water;11;Water

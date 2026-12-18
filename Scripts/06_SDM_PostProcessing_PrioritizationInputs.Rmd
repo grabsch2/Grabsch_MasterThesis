@@ -1,0 +1,205 @@
+---
+title: "SDM post-processing for Priorisation"
+output: html_notebook
+---
+
+
+# 1 Preparation
+
+## 1.1 Packages
+
+
+```{r}
+
+library(tidyverse)
+library(terra)
+library(tidyterra)
+
+```
+
+
+# 2 Normalisation of suitability outputs
+
+## 2.1 Normalisation of landuse+climate projections
+
+```{r}
+
+curr_preds_r_outdir <- "results/final/curr_preds/sp_raster/pu_template" 
+curr_preds_r_files <- list.files(curr_preds_r_outdir,pattern = "\\.tif$",full.names = TRUE)
+fut_preds_ssptpmean_raster_outdir <- "results/final/fut_preds/ssp_tp_mean_fut_preds/sp_raster"
+
+load("results/final/validation_results/mean_ensemble_validation_final.Rdata",verbose = TRUE)
+all_ensemble_performances_df <- bind_rows(all_ensemble_performances, .id = "species")
+
+curr_preds_r_norm_outdir <- "results/final/curr_preds/sp_raster/pu_template/normalized"
+dir.create(curr_preds_r_norm_outdir,showWarnings = FALSE)
+
+fut_preds_ssptpmean_raster_norm_outdir <- "results/final/fut_preds/ssp_tp_mean_fut_preds/sp_raster/normalized"
+ dir.create(fut_preds_ssptpmean_raster_norm_outdir, showWarnings = FALSE)
+
+
+species_names <- unique(all_ensemble_performances_df$species)
+ssps <- c('ssp370' )# 'ssp126','ssp370')
+time_periods <- c('2041-2070','2071-2100')
+
+
+##############################
+for (sp in species_names) {
+
+baseline_file <- file.path(curr_preds_r_outdir,paste0(sp,"_curr_preds_glmgammaxentrfbrt_mean_raster_pubased.tif"))
+sp_baseline_r <- rast(baseline_file)[["mean"]]
+
+sp_baseline_max_suit <- global(sp_baseline_r,"max",na.rm = TRUE)[[1]]
+sp_ens_thresh <- all_ensemble_performances_df %>%
+    filter(species == sp) %>%
+    pull(thresh)
+   
+     denom <- sp_baseline_max_suit - sp_ens_thresh
+
+
+  baseline_r_norm <- clamp((sp_baseline_r - sp_ens_thresh) / denom, lower = 0, upper = 1)
+    
+    
+file_name <- paste0(sp,"_current_norm_preds.tif")
+    path      <- file.path(curr_preds_r_norm_outdir, file_name)
+    writeRaster(baseline_r_norm,path,overwrite = TRUE)
+
+    for (ssp in ssps) {
+
+       for (tp in time_periods) {
+
+    
+        input_fut_file <- file.path(fut_preds_ssptpmean_raster_outdir,paste0(sp,"_", ssp, "_",tp, "_mean_preds_raster_pubased.tif"))
+       
+        r <- rast(input_fut_file)[["ensemble_period_mean"]]
+
+            
+   # r_thresholded <- ifel(r < sp_ens_thresh, 0, r)
+    #r_thresholded <- r_thresholded / sp_baseline_max_suit
+    r_fut_norm <- (r - sp_ens_thresh ) / (sp_baseline_max_suit - sp_ens_thresh )
+     r_final <- clamp((r - sp_ens_thresh) / denom, lower = 0, upper = 1)
+
+    file_name <- paste0(sp,"_",ssp,"_", tp,"_norm_preds.tif")
+    path      <- file.path(fut_preds_ssptpmean_raster_norm_outdir, file_name)
+    writeRaster(r_final,path,overwrite = TRUE)
+    }
+
+    }
+
+}
+
+```
+
+
+## 2.2 Normalisation of climate projections
+
+```{r}
+
+curr_preds_clim_r_outdir <- "results/final/curr_preds_climOnly/sp_raster/pu_template" 
+#curr_preds_r_files <- list.files(curr_preds_r_outdir,pattern = "\\.tif$",full.names = TRUE)
+fut_preds_clim_ssptpmean_raster_outdir <- "results/final/fut_preds_climOnly/ssp_tp_mean_fut_preds/sp_raster"
+
+
+load("results/final/validation_results/mean_ensemble_validation_final_ClimOnly.Rdata",verbose = TRUE)
+all_ensemble_performances_clim_df <- bind_rows(all_ensemble_performances_clim, .id = "species")
+
+curr_preds_r_norm_outdir <- "results/final/curr_preds_climOnly/sp_raster/pu_template/normalized"
+
+dir.create(curr_preds_r_norm_outdir,showWarnings = FALSE)
+
+fut_preds_clim_ssptpmean_raster_norm_outdir <- "results/final/fut_preds_climOnly/ssp_tp_mean_fut_preds/sp_raster/normalized"
+dir.create(fut_preds_clim_ssptpmean_raster_norm_outdir, showWarnings = FALSE)
+
+
+species_names <- unique(all_ensemble_performances_df$species)
+ssps <- c('ssp126', 'ssp370')
+time_periods <- c('2041-2070','2071-2100')
+
+
+##############################
+for (sp in species_names) {
+
+baseline_file <- file.path(curr_preds_clim_r_outdir,paste0(sp,"_curr_preds_climOnly_glmgammaxentrfbrt_mean_raster_pubased.tif"))
+sp_baseline_r <- rast(baseline_file)[["mean"]]
+
+sp_baseline_max_suit <- global(sp_baseline_r,"max",na.rm = TRUE)[[1]]
+sp_ens_thresh <- all_ensemble_performances_clim_df %>%
+    filter(species == sp) %>%
+    pull(thresh)
+   
+        denom <- sp_baseline_max_suit - sp_ens_thresh
+
+
+  baseline_r_norm <- clamp((sp_baseline_r - sp_ens_thresh) / denom, lower = 0, upper = 1)
+
+
+
+file_name <- paste0(sp,"_current_norm_preds_climOnly.tif")
+    path      <- file.path(curr_preds_r_norm_outdir, file_name)
+    writeRaster(baseline_r_norm,path,overwrite = TRUE)
+
+    for (ssp in ssps) {
+
+       for (tp in time_periods) {
+
+        input_fut_file <- file.path(fut_preds_clim_ssptpmean_raster_outdir,paste0(sp,"_", ssp, "_",tp, "_climOnly_preds_raster_pubased.tif"))
+       
+        r <- rast(input_fut_file)[["mean"]]
+
+            
+    #r_thresholded <- ifel(r < sp_ens_thresh, 0, r)
+    #r_thresholded <- r_thresholded / sp_baseline_max_suit
+    r_final <- clamp((r - sp_ens_thresh) / denom, lower = 0, upper = 1)
+
+
+    file_name <- paste0(sp,"_",ssp,"_", tp,"_norm_preds_climOnly.tif")
+    path      <- file.path(fut_preds_clim_ssptpmean_raster_norm_outdir, file_name)
+    writeRaster(r_final,path,overwrite = TRUE)
+    }
+
+    }
+
+}
+
+```
+
+
+# 3 AUC based weighting
+
+Here, I created the AUC based weighting factors for the prioritization workflow.
+
+## 3.1 ClimLu models
+
+```{r}
+
+load("results/final/validation_results/mean_ensemble_validation_final.Rdata",verbose = TRUE)
+all_ensemble_performances_df <- bind_rows(all_ensemble_performances, .id = "species")
+
+max <- max(all_ensemble_performances_df$AUC)
+all_ensemble_performances_df$AUC_norm <- all_ensemble_performances_df$AUC / max
+all_ensemble_auc <- all_ensemble_performances_df %>%
+    select(species,AUC,AUC_norm)
+
+save(all_ensemble_auc,file = "results/final/validation_results/mean_ensemble_validation_aucnorm_final.Rdata")
+
+```
+
+
+## 3.2 ClimOnly models
+
+```{r}
+
+load("results/final/validation_results/mean_ensemble_validation_final_ClimOnly.Rdata",verbose = TRUE)
+all_ensemble_performances_clim_df <- bind_rows(all_ensemble_performances_clim, .id = "species")
+
+max <- max(all_ensemble_performances_clim_df$AUC)
+all_ensemble_performances_clim_df$AUC_norm <- all_ensemble_performances_clim_df$AUC / max
+all_ensemble_auc_clim <- all_ensemble_performances_clim_df %>%
+    select(species,AUC,AUC_norm)
+save(all_ensemble_auc_clim,file = "results/final/validation_results/mean_ensemble_validation_aucnorm_final_ClimOnly.Rdata")
+
+```
+```{r}
+all_ensemble_auc_clim
+```
+

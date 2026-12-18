@@ -1,0 +1,480 @@
+
+# 1 Preparation
+
+## 1.1 Packages
+
+```{r}
+
+library(terra)
+library(sf)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(tidyterra)
+library(patchwork)
+library(ragg)
+library(flextable)
+library(officer)
+
+```
+
+
+## 1.2 Load planning unit and species trait data
+
+```{r}
+
+dirs_out <- c(
+  "results/final/figures/sdm_maps",
+  "results/final/figures/sdm_boxplots",
+  "results/final/figures/sdm_tables"
+)
+
+for (dir in dirs_out) {
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+}
+
+```
+
+
+
+```{r}
+
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif") # template for recreating the rasters after processing as dataframes
+
+
+```
+
+```{r}
+
+(SpeciesSelection_final <- read.csv("data/species/SpeciesLists/SpeciesSelection_final20.csv"))
+
+```
+
+```{r}
+
+species <- SpeciesSelection_final$genus_epitheton
+ssps <- c("ssp126", "ssp370")
+tps_fut <- c("2041-2070", "2071-2100")
+
+# "current" is retained as the internal identifier for baseline.
+tps <- c("current", tps_fut)
+
+```
+
+
+
+# 2 Climate+Landuse maps
+
+
+## 2.2 Create map for climate + landuse SDMs 
+
+
+```{r}
+
+# --- directories (own names, so nothing gets overwritten) -------------------
+dirs <- list(
+  lu = list(
+    curr = "results/final/curr_preds/sp_raster/pu_template/normalized",
+    fut  = "results/final/fut_preds/ssp_tp_mean_fut_preds/sp_raster/normalized"),
+  clim = list(
+    curr = "results/final/curr_preds_climOnly/sp_raster/pu_template/normalized",
+    fut  = "results/final/fut_preds_climOnly/ssp_tp_mean_fut_preds/sp_raster/normalized")
+)
+
+nhs_file <- function(sp, set = c("lu", "clim"), ssp = NULL, tp = "current") {
+  set    <- match.arg(set)
+  suffix <- if (set == "clim") "_climOnly" else ""
+  if (tp == "current") {
+    file.path(dirs[[set]]$curr, paste0(sp, "_current_norm_preds", suffix, ".tif"))
+  } else {
+    file.path(dirs[[set]]$fut,
+              paste0(sp, "_", ssp, "_", tp, "_norm_preds", suffix, ".tif"))
+  }
+}
+
+pu_mask <- pu
+pu_mask[pu_mask == 0] <- NA
+
+de_sf <- pu_mask |>
+  terra::classify(cbind(-Inf, Inf, 1)) |>
+  terra::as.polygons(dissolve = TRUE) |>
+  sf::st_as_sf() |>
+  sf::st_transform(crs(pu))
+
+
+map_nhs <- function(f, de_sf, base_size = 9) {
+  r <- rast(f)
+  r[r <= 0] <- NA                              # below threshold = background
+  ggplot() +
+    geom_sf(data = de_sf, fill = "grey92", colour = NA) +
+    geom_spatraster(data = r, maxcell = 5e5) +
+    geom_sf(data = de_sf, fill = NA, colour = "grey30", linewidth = 0.15) +
+    scale_fill_viridis_c(limits = c(0, 1), na.value = NA, name = "Projected habitat suitability",
+                         guide = guide_colourbar(barwidth = 8, barheight = 0.5,
+                                                 title.position = "left",
+                                                 title.vjust = 0.8)) +
+    theme_void(base_size = base_size, base_family = "Arial") +
+    theme(legend.title = element_text(margin = margin(r = 10)))
+}
+
+# text-only panel for column headers / row labels
+lab <- function(txt, angle = 0, size = 3.3) {
+  ggplot() +
+    annotate("text", x = 0, y = 0, label = txt, angle = angle,
+             fontface = "bold", size = size, family = "Time new roman") +
+    theme_void()
+}
+
+```
+
+
+### Plot for all species
+
+```{r}
+
+
+
+ssp_figure <- function(sp, ssp, de_sf) {
+  tps <- c("current", "2041-2070", "2071-2100")
+  m <- lapply(tps, function(tp)
+    list(lu   = map_nhs(nhs_file(sp, "lu",   ssp, tp), de_sf),
+         clim = map_nhs(nhs_file(sp, "clim", ssp, tp), de_sf)))
+
+  design <- "
+    #AB
+    CDE
+    FGH
+    IJK
+  "
+  wrap_plots(
+    lab("Climate + landuse"), lab("Climate only"),
+    lab("baseline",   90), m[[1]]$lu, m[[1]]$clim,
+    lab("2041\u20132070", 90), m[[2]]$lu, m[[2]]$clim,
+    lab("2071\u20132100", 90), m[[3]]$lu, m[[3]]$clim,
+    design = design,
+    widths = c(0.07, 1, 1), heights = c(0.05, 1, 1, 1),
+    guides = "collect"
+  ) & theme(legend.position = "bottom",
+            legend.text  = element_text(size = 8, family = "Arial"),
+            legend.title = element_text(size = 9, family = "Arial"))
+}
+
+# --- run for your representative species ------------------------------------
+sp_sel <- SpeciesSelection_final$genus_epitheton # <- your two species
+ssps   <- c("ssp126", "ssp370")
+
+for (sp in sp_sel) for (ssp in ssps) {
+  p <- ssp_figure(sp, ssp, de_sf)
+  ggsave(file.path("results/final/figures/sdm_maps",
+                   paste0(sp, "_", ssp, "_nhs_maps.png")),
+         p, device = ragg::agg_png, width = 12, height = 20, units = "cm",
+         dpi = 300)
+}
+
+```
+
+
+### 2.2 Create comprehensive plots for results section
+
+```{r}
+
+# text-only panels (Arial; "Time new roman" in your lab() is not a real font name)
+lab <- function(txt, angle = 0, size = 3, hjust = 0.5, face = "bold") {
+  ggplot() +
+    annotate("text", x = hjust, y = 0.5, label = txt, angle = angle,
+             hjust = hjust, fontface = face, size = size, family = "Arial") +
+    scale_x_continuous(limits = c(0, 1), expand = c(0, 0)) +
+    scale_y_continuous(limits = c(0, 1), expand = c(0, 0)) +
+    theme_void()
+}
+
+species_figure <- function(sp, de_sf) {
+  tps <- c("current", "2041-2070", "2071-2100")
+  mp  <- function(ssp, set, tp) map_nhs(nhs_file(sp, set, ssp, tp), de_sf)
+
+  # plots in the order of the letters A..U in the design below
+  plots <- list(
+    lab("A   SSP1-2.6", size = 3.6, hjust = 0),                 # A
+    lab("B   SSP3-7.0", size = 3.6, hjust = 0),                 # B
+    lab("climLu"), lab("climOnly"),            # C D
+    lab("climLu"), lab("climOnly"),            # E F
+    lab("Baseline", 90),                                         # G
+    mp("ssp126", "lu", tps[1]), mp("ssp126", "clim", tps[1]),   # H I
+    mp("ssp370", "lu", tps[1]), mp("ssp370", "clim", tps[1]),   # J K
+    lab("2041\u20132070", 90),                                  # L
+    mp("ssp126", "lu", tps[2]), mp("ssp126", "clim", tps[2]),   # M N
+    mp("ssp370", "lu", tps[2]), mp("ssp370", "clim", tps[2]),   # O P
+    lab("2071\u20132100", 90),                                  # Q
+    mp("ssp126", "lu", tps[3]), mp("ssp126", "clim", tps[3]),   # R S
+    mp("ssp370", "lu", tps[3]), mp("ssp370", "clim", tps[3])    # T U
+  )
+
+  design <- "
+    #AA#BB
+    #CD#EF
+    GHI#JK
+    LMN#OP
+    QRS#TU
+  "
+  wrap_plots(plots, design = design,
+             widths  = c(0.15, 1, 1, 0.08, 1, 1),
+             heights = c(0.18, 0.15, 1, 1, 1),
+             guides  = "collect") &
+    theme(legend.position = "bottom",
+          legend.text  = element_text(size = 8, family = "Arial"),
+          legend.title = element_text(size = 9, family = "Arial"))
+}
+
+for (sp in c("Grus_grus", "Picus_canus")) {
+  p <- species_figure(sp, de_sf)
+  ggsave(file.path("results/final/figures/sdm_maps",
+                   paste0(sp, "_nhs_maps_both_ssps_basl.png")),
+         p, device = ragg::agg_png, width = 16, height = 18, units = "cm", dpi = 300)
+}
+
+```
+
+
+## 3,1 Habitat suitability sums and suitable area
+
+```{r}
+
+cell_area_km2 <- 0.798199
+
+get_suitability_v <- function(sp, ssp, tp) {
+  v <- values(
+    rast(nhs_file(sp, "lu", ssp, tp)),
+    na.rm = TRUE
+  )[, 1]
+
+  v[v > 0]
+}
+
+value_list <- list()
+i <- 0
+
+for (sp in species) {
+
+  baseline <- get_suitability_v(sp, NA, "current")
+
+  for (ssp in ssps) {
+    for (tp in tps) {
+
+      habitat_suitability_v <- if (tp == "current") {
+        baseline
+      } else {
+        get_suitability_v(sp, ssp, tp)
+      }
+
+      i <- i + 1
+
+      value_list[[i]] <- tibble(
+        species = sp,
+        ssp = ssp,
+        period = tp,
+        cell_number = length(habitat_suitability_v),
+        area_km2 = cell_number * cell_area_km2,
+        sum_habsut = sum(habitat_suitability_v)
+      )
+    }
+  }
+}
+
+summ <- bind_rows(value_list) %>%
+  mutate(period = factor(period, levels = tps))
+
+```
+
+
+## 3.2 Relative changes per species
+
+
+```{r}
+
+base <- summ %>%
+  filter(period == "current") %>%
+  distinct(species, base = sum_habsut)
+
+wide <- summ %>%
+  filter(period != "current") %>%
+  left_join(base, by = "species") %>%
+  mutate(change = (sum_habsut - base) / base * 100) %>%
+  select(species, base, ssp, period, change) %>%
+  pivot_wider(names_from = c(ssp, period), values_from = change,
+              names_glue = "{ssp}_{period}") %>%
+  select(species, base, `ssp126_2041-2070`, `ssp126_2071-2100`,
+         `ssp370_2041-2070`, `ssp370_2071-2100`) %>%
+  arrange(species)
+
+names(wide) <- c("species", "base", "s126_1", "s126_2", "s370_1", "s370_2")
+
+```
+
+
+## 3.3 species level table
+
+```{r}
+
+tab <- wide |>
+  select(species, base, s126_1, s126_2, s370_1, s370_2) |>
+  mutate(
+    species = gsub("_", " ", species),
+    base = format(round(base, 1), big.mark = ",", nsmall = 1),
+    across(
+      c(s126_1, s126_2, s370_1, s370_2),
+      \(x) sprintf("%+.1f", x)
+    )
+  )
+
+hdr <- data.frame(
+  col_keys = names(tab),
+  top = c(
+    "Species", "Baseline sum",
+    "SSP1-2.6", "SSP1-2.6", "SSP3-7.0", "SSP3-7.0"
+  ),
+  bottom = c(
+    "Species", "Baseline sum",
+    "2041\u20132070", "2071\u20132100",
+    "2041\u20132070", "2071\u20132100"
+  )
+)
+
+ft <- flextable(tab) |>
+  set_header_df(mapping = hdr, key = "col_keys") |>
+  merge_h(part = "header") |>
+  merge_v(part = "header") |>
+  theme_booktabs(bold_header = FALSE) |>
+  italic(j = 1, part = "body") |>
+  align(j = 2:6, align = "right", part = "all") |>
+  align(i = 1, j = 3:6, align = "center", part = "header") |>
+  font(fontname = "Times New Roman", part = "all") |>
+  fontsize(size = 10, part = "all") |>
+  autofit()
+
+fp <- \(...) fp_text(
+  font.family = "Times New Roman",
+  font.size = 11, ...
+)
+
+doc <- read_docx() |>
+  body_add_fpar(fpar(ftext("Table A3", fp(bold = TRUE)))) |>
+  body_add_fpar(fpar(ftext(
+    "Change in habitat suitability sums relative to baseline",
+    fp(italic = TRUE)
+  ))) |>
+  body_add_flextable(ft) |>
+  body_add_fpar(fpar(
+    ftext("Note. ", fp(italic = TRUE)),
+    ftext(
+      paste(
+        "Baseline sum = sum of normalized habitat suitability",
+        "across all planning units under baseline conditions.",
+        "Values for future periods represent percentage changes",
+        "relative to baseline (climate and land-use models)."
+      ),
+      fp()
+    )
+  ))
+
+print(
+  doc,
+  target = "results/final/figures/sdm_tables/nhs_sum_change_bsl.docx"
+)
+
+```
+
+
+## 3.4 Boxplots
+
+```{r}
+
+
+ssp_labs <- c(ssp126 = "SSP1-2.6", ssp370 = "SSP3-7.0")
+
+scen_levels <- c(
+  "Baseline",
+  "SSP1-2.6 2041-2070", "SSP1-2.6 2071-2100",
+  "SSP3-7.0 2041-2070", "SSP3-7.0 2071-2100"
+)
+
+scen_cols <- c(
+  "Baseline" = "grey60",
+  "ssp126"   = "#4575b4",
+  "ssp370"   = "#d73027"
+)
+
+
+change_df <- summ %>%
+  filter(period != "current") %>%
+  left_join(base, by = "species") %>%
+  mutate(
+    change = (sum_habsut - base) / base * 100,
+    scen = factor(
+      paste(ssp_labs[as.character(ssp)], period),
+      levels = scen_levels[-1]
+    )
+  )
+
+area_df <- summ %>%
+  mutate(
+    scen = if_else(
+      period == "current", "Baseline",
+      paste(ssp_labs[as.character(ssp)], period)
+    ),
+    scen = factor(scen, levels = scen_levels)
+  ) %>%
+  distinct(species, scen, .keep_all = TRUE) %>%
+  mutate(
+    ssp_col = if_else(
+      scen == "Baseline", "Baseline", as.character(ssp)
+    )
+  )
+
+baseline_min <- min(
+  area_df$area_km2[area_df$scen == "Baseline"],
+  na.rm = TRUE
+)
+
+p_change <- ggplot(change_df, aes(x = scen, y = change)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50", linewidth = 0.3) +
+  geom_boxplot(outlier.shape = NA, fill = "grey90", colour = "grey40",
+               alpha = 0.6, width = 0.6) +
+  geom_point(aes(colour = base),
+             position = position_jitter(width = 0.12, height = 0, seed = 1),
+             size = 1.8, alpha = 0.9) +
+    scale_colour_viridis_c(option = "plasma", end = 0.9, direction = -1,
+                         transform = "log10",
+                         name = "Baseline habitat suitability sum per species",
+                         breaks = function(lims) lims,           # only the two ends
+                         labels = c("Low", "High"),
+                         guide = guide_colourbar(title.position = "top",
+                                                 ticks = FALSE)) +
+  labs(x = NULL, y = "Change in habitat suitability sum\nrelative to baseline (%)", title = "A") +
+  theme_classic(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 40, hjust = 1, colour = "black"),
+        axis.text.y = element_text(colour = "black"),
+        plot.title  = element_text(face = "bold"),
+        legend.position = "bottom",
+        legend.key.width = unit(1.2, "cm"))
+
+
+
+p_area <- ggplot(area_df, aes(x = scen, y = area_km2, fill = ssp_col)) +
+  geom_hline(yintercept = baseline_min, linetype = "dashed", colour = "grey50", linewidth = 0.3) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.5, width = 0.6) +
+  geom_jitter(width = 0.12, height = 0, size = 1.4, alpha = 0.6, colour = "grey25") +
+  scale_fill_manual(values = scen_cols, guide = "none") +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(x = NULL, y = expression("Suitable habitat area (km"^2*")"), title = "B") +
+  theme_classic(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 40, hjust = 1, colour = "black"),
+        axis.text.y = element_text(colour = "black"),
+        plot.title  = element_text(face = "bold"))
+
+p_both <- p_change + p_area + plot_layout(widths = c(4, 5))
+p_both
+
+ggsave("results/final/figures/sdm_boxplots/ChangeHabitatQuality_SuitableExtent_comparison_bsl1.png", plot = p_both, width = 10, height = 6, dpi = 150)
+
+```
+

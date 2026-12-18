@@ -1,0 +1,402 @@
+---
+title: "Construction baseline period environmental rasters"
+output: html_notebook
+---
+
+#1 Preparation
+
+## 1.1 Packages
+
+```{r}
+
+library(terra)
+library(tidyverse)
+library(tools)
+
+```
+
+
+I will use the CHELSA V2.1 climatolgoy data and bioclims (1981-2010)
+
+## 1.2 Load planning unit grid
+
+```{r}
+
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif")# template for resolution and extent for final layers
+pu_cr_poly_4326 <- vect("data/germ_adm/eea_AdminBoundaries/PlanningUnit_poly_1km_epsg4326_CraftyBased.shp")
+
+```
+
+
+
+
+
+# 2 Spatial pre-processing
+
+
+```{r}
+
+current_clim_dir <- "data/env/biophys/current/downloadOctober2026/raw"
+all_current_clim <- list.files(current_clim_dir,pattern = "\\.tif",full.names= TRUE) # recursive = TRUE) 
+all_current_clim # All files with relative path
+
+
+```
+
+
+
+```{r}
+
+pu_4326_buf <- buffer(pu_cr_poly_4326, width = 0.5)
+
+```
+
+
+
+
+```{r}
+
+
+processed_out_dir <- "data/env/biophys/current/downloadOctober2026/processed" # set output directory for processed rasters
+
+done_files <- list.files(processed_out_dir,pattern = "\\.tif",full.names= FALSE) 
+
+done_files <- file_path_sans_ext(done_files)
+
+done_files <- sub("_processed","",done_files)
+
+
+for (file_path in all_current_clim) {
+  
+  
+  name <- file_path_sans_ext(basename(file_path))
+  
+  if (name %in% done_files) {
+    next
+  }
+  
+  
+  r <- rast(file_path)
+  
+  r_processed <- r %>% 
+  crop(pu_4326_buf) %>% 
+  project(pu, method = "bilinear") %>%
+  mask(pu) 
+  
+  writeRaster( r_processed, file.path(processed_out_dir,paste0(name,"_processed.tif")),overwrite=TRUE)
+
+  
+}
+
+```
+
+
+
+```{r}
+
+current_clim_dir <- "data/env/biophys/current/downloadOctober2026"
+all_current_clim <- list.files(current_clim_dir,pattern = "\\.tif",full.names= TRUE, recursive = TRUE) 
+all_current_clim # All files with relative path
+
+
+```
+
+
+
+# 3 Construction of Breeding period climate variabes
+
+```{r}
+
+current_clim_processed_dir <- "data/env/biophys/current/downloadOctober2026/processed"
+current_future_clim_processed <- list.files(current_clim_processed_dir,pattern = "\\.tif",full.names= TRUE) 
+current_future_clim_processed ##
+
+```
+
+
+## 3.1 Mean breeding period temperature
+
+
+
+```{r}
+
+
+months <- c("05","06","07")
+
+processed_out_dir <- "data/env/biophys/current/downloadOctober2026/processed"
+breeding_temp_out_dir <- "data/env/biophys/current/downloadOctober2026/processed/tas_mean_567" # set output directory for processed rasters
+
+dir.create(breeding_temp_out_dir)
+
+      
+      list_month_r <- list()
+      
+      for (m in months)
+      {
+      clim_name <- paste0("CHELSA_", "tas_", m, "_", "1981-2010_V.2.1_processed")
+      filepath <- file.path(processed_out_dir, paste0(clim_name,".tif")) 
+      r <- rast(filepath)
+      list_month_r[[m]] <- r
+      
+      
+      }
+      
+      stacked_r <- rast(list_month_r)
+      mean_r <- mean(stacked_r,na.rm = TRUE)
+      mean_r_cels <- mean_r - 273.15
+      output_files <- file.path(breeding_temp_out_dir , paste0("CHELSA", "_tas_", "1981-2010_V.2.1", "_bp_mean",".tif")) 
+      writeRaster(mean_r_cels , output_files, overwrite = TRUE)
+   
+      
+
+
+```
+
+
+
+
+## 3.2 Cumulative breeding period precipitation 
+
+
+```{r}
+
+
+
+months <- c("05","06","07")
+
+processed_out_dir <- "data/env/biophys/current/downloadOctober2026/processed"
+breeding_pr_out_dir <- "data/env/biophys/current/downloadOctober2026/processed/pr_sum_567" # set output directory for processed rasters
+
+dir.create(breeding_pr_out_dir)
+
+      list_month_r <- list()
+      
+      for (m in months)
+      {
+      clim_name <- paste0("CHELSA_", "pr_", m, "_", "1981-2010_V.2.1_processed")
+      filepath <- file.path(processed_out_dir, paste0(clim_name,".tif")) 
+      r <- rast(filepath)
+      list_month_r[[m]] <- r
+      
+      
+      }
+      
+      stacked_r <- rast(list_month_r)
+      sum_r <- sum(stacked_r,na.rm = TRUE)
+      output_files <- file.path(breeding_pr_out_dir  , paste0("CHELSA_", "pr_", "1981-2010_V.2.1_processed", "_bp_sum",".tif")) 
+      writeRaster(sum_r , output_files, overwrite = TRUE)
+    
+  
+```
+
+
+
+# 4 Construction of baseline climate predictor variable stack
+
+```{r}
+
+tas_mean_bp <- rast("data/env/biophys/current/downloadOctober2026/processed/tas_mean_567/CHELSA_tas_1981-2010_V.2.1_bp_mean.tif")
+
+
+prec_sum_bp <- rast("data/env/biophys/current/downloadOctober2026/processed/pr_sum_567/CHELSA_pr_1981-2010_V.2.1_processed_bp_sum.tif")
+
+
+bio_04 <- rast("data/env/biophys/current/downloadOctober2026/processed/CHELSA_bio04_1981-2010_V.2.1_processed.tif")
+
+
+bio_15 <- rast("data/env/biophys/current/downloadOctober2026/processed/CHELSA_bio15_1981-2010_V.2.1_processed.tif")
+
+```
+
+
+
+```{r}
+
+names(tas_mean_bp) <- "bp_tas_mean"
+
+names(prec_sum_bp) <- "bp_prec_sum"
+
+```
+
+```{r}
+
+plot(tas_mean_bp)
+plot(prec_sum_bp)
+plot(bio_04)
+plot(bio_15)
+
+```
+
+
+
+
+```{r}
+
+clim_cur <- c(bio_04,bio_15,prec_sum_bp,tas_mean_bp)
+
+```
+
+
+
+
+
+```{r}
+
+#writeRaster(clim_cur,"data/env/biophys/current/downloadOctober2026/processed/clim_stack/climate_predictors_19812010.tif")
+
+```
+
+
+## 4.1 Correlation test
+
+```{r}
+
+clim_cur <- rast("data/env/biophys/current/downloadOctober2026/processed/clim_stack/climate_predictors_19812010.tif")
+
+```
+
+
+
+
+```{r}
+
+cor_matrix <- layerCor(clim_cur, fun = "pearson", na.rm = TRUE)
+
+```
+
+```{r}
+cor_matrix
+```
+
+BIO4 = Temperature Seasonality (standard deviation ×100)
+BIO15 = Precipitation Seasonality (Coefficient of Variation)
+
+Summer mean temperature (May, June, July)
+Summer precipitation (May, June, July)
+
+```{r}
+#saveRDS(cor_matrix,"output/final/baseline_climate_correlations.rds")
+```
+
+
+```{r}
+
+plot(clim_cur) 
+
+```
+
+
+# 5 Prepare landuse layer
+
+
+```{r}
+
+ssp126_A_r <- rast("C:/Users/leon/Desktop/Master/Advanced/Data/KIT/Final_craftyde_LUscenarios/output_25_04/ssp1a26/ssp1a26_RunA_comp_25-04-07_AFTCodes_base2019-yr2100.nc")
+
+lu_r <- ssp126_A_r[[1]]
+
+```
+
+
+
+
+
+```{r}
+
+pooling <- matrix(c(
+  1, 1,
+  2, 1,
+  3, 1,
+  4, 1,
+  5, 1,
+  6, 1,
+  7, 2,
+  8, 2,
+  9, 2,
+  10, 2,
+  11, 2,
+  12, 2,
+  13, 2,
+  14, 2,
+  15, 3,
+  16, 4,
+  17, 4,
+  18, 2,
+  19, 5,
+  20, 5,
+  21, 6,
+  22, 6,
+  23, 6,
+  24, 7,
+  25, 1,
+  26, 5,
+  27, 3,
+  28, 2,
+  29, 8,
+  30, 9,
+  31, 10,
+  32, 11
+  
+  
+  
+), ncol = 2, byrow = TRUE)
+
+lu_r_p_11cl <- classify(lu_r, pooling, others = NA)
+
+```
+
+
+
+```{r}
+
+lu_r_pu <- project(lu_r_p_11cl,crs(pu),method = "near")
+  
+```
+
+
+
+```{r}
+lu_r_pu
+clim_cur
+```
+
+# 6 Join climate and landuse raster
+
+```{r}
+
+(clim_cur <- rast("data/env/biophys/current/downloadOctober2026/processed/clim_stack/climate_predictors_19812010.tif"))
+
+```
+
+
+```{r}
+
+env <- c(lu_r_pu,clim_cur)
+
+```
+
+
+
+```{r}
+
+names(env) <- c("landuse","bio04","bio15","bp_prec_sum","bp_tas_mean")
+
+```
+
+
+
+```{r}
+
+plot(env)
+
+```
+
+
+```{r}
+
+#writeRaster(env,file = 'data/env/final/predictor_r_stack_15var_pu_19812010.tif',overwrite = TRUE)
+
+```
+
+
+

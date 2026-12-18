@@ -1,0 +1,34 @@
+# Data overview
+
+This directory contains the required core data and outputs of the species distribution modeling and prioritzation workflow. Intermediary files are not provided.
+
+Large raw datasets are not provided, but can be downloaded from the respective sources,
+as described in the Appendix_B_DAS document, in this directory.
+
+# General files
+Appendix_B_DAI contains the information to access the raw data files.
+
+SpeciesSelection_use.csv contains the list of species for which downloaded occurence data from GBIF.
+
+SpeciesSelection_final20.csv contains the final list of species, for which sufficient data points were available after thinning and on which basis i created the SDMs and carried out the Prioritization.
+
+
+# Spatial_SDM_Prio
+Data\Spatial_SDM_Prio\EnvRaster: contains the climatic, pooled land-use, and climate-land-use stacked rasters for SDM construction
+Data\Spatial_SDM_Prio\PlanningUnit: contains the planning unit as raster file in epsg:3035 and as shapefile in epsg:3035 and epsg:4326
+
+# SDMs
+
+Data\SDMs\dummy contains the land-use dummy rows needed for RF and BRT model building and validation for all algorithms
+Data\SDMs\PredictorSelection contains the csv file for the predictor selection and correlation results for the climatic variables
+Data\SDMs\species_cleaned contains the cleaned species occurence data, before thinning
+Data\SDMs\thinned\thinned_env_merge contains the thinned species occurence data, after thinning and merging with the environmental variables as raster and dataframes rds and replicate sets for RF and BRT models
+Data\SDMs\validation contains the validation results for the SDM models as well as spatial block files required to carry out the validation
+
+#  Prioritization Inputs
+Data\PrioritizationInputs\auc_weights contains the AUC weights for the SDM models, which are used to weight the SDM predictions in the prioritization workflow
+Data\PrioritizationInputs\locked_in contains the locked-in planning units for the prioritization workflow, identicial for Inside and Beyond scenario, but per SSP
+Data\PrioritizationInputs\locked_out contains the locked-out planning units for the prioritization workflow, specific for Inside and Beyond scenario and per SSP
+Data\PrioritizationInputs\Norm_SDM_features contains the normalized SDM features for the prioritization workflow, for climLu and climOnly models per SSP and time period
+Data\PrioritizationInputs\PAs contains the protected areas raster for the prioritization results section, per SSP
+Data\PrioritizationOutputs contains the prioritization solutions per conservation scenario and SSP as raster and contains the evaluation results on the feature level

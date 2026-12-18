@@ -1,0 +1,314 @@
+---
+title: "05c Future predictions climOnly predictor set"
+output: html_notebook
+---
+
+Note: The output files of this script are not provided in the repositry. I will only provide the final normalized SDM outputs, which serve as inputs for the prioritization process.
+
+# 1 Preparation
+
+## 1.1 Load packages
+
+```{r}
+
+# Packkages
+library(tidyverse)
+library(mgcv)
+library(gbm)
+library(dismo)
+library(maxnet)
+library(terra)
+library(tidyterra)
+library(ggplot2)
+
+
+
+```
+
+
+## 1.2 Load models and environmental data
+
+```{r}
+
+load("models/final/models_glmgammaxentrfbrt_final_ClimOnly.Rdata",verbose = TRUE)
+
+```
+
+
+
+
+```{r}
+
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif") # template for recreating the rasters after processing as dataframes
+
+```
+
+
+
+```{r}
+
+fut_env_path <- "data/env/final/future"
+
+fut_env_list <- list.files(fut_env_path, pattern = "\\.tif$", full.names = TRUE)
+
+```
+
+
+
+# 2 Predictions 
+
+For computational optimization in this section, I used Claude (Anthropic)
+
+## 2.1 
+
+
+```{r}
+
+library(future.apply)
+library(tidyverse)
+
+my_preds_clim <- c("bio04","bio15","bp_prec_sum","bp_tas_mean")
+
+fut_env_dfs_path   <- "data/env/final/future/dataframes"
+fut_env_dfs_list   <- list.files(fut_env_dfs_path, pattern = "\\.rds$", full.names = TRUE)
+fut_preds_clim_dfs_path <- "results/final/fut_preds_climOnly"
+
+pred_cols <- c("glm","gam","maxent","rf","brt","mean")
+
+################################################################################
+
+n_cores <- 4
+options(future.globals.maxSize = 1 * 1024^3)
+plan(multisession, workers = n_cores)
+
+################################################################################
+
+models_dir <- "models/final/species_models_climOnly"
+dir.create(models_dir)
+
+species_models_clim <- lapply(names(all_glms_clim), function(sp) {
+  list(sp = sp,
+       glm = all_glms_clim[[sp]],
+       gam = all_gams_clim[[sp]],
+       maxent = all_maxents_clim[[sp]],
+       rf = all_rf_clim[[sp]],
+        brt = all_brt_clim[[sp]])
+})
+
+species_models_sizes    <- sapply(species_models_clim, object.size)
+species_models_clim <- species_models_clim[order(species_models_sizes, decreasing = TRUE)]
+
+model_files <- file.path(models_dir, paste0(sapply(species_models_clim, `[[`, "sp"), ".rds")) # Important! Preserves the order of species (biggest models first)
+for (k in seq_along(species_models_clim)) {
+  saveRDS(species_models_clim[[k]], model_files[k], compress = FALSE)
+}
+
+
+rm(species_models_clim,all_glms,all_gam_clim,all_maxents_clim, all_rf_clim, all_brt_clim)
+invisible(gc())
+
+################################################################################
+
+for (i in fut_env_dfs_list) { # Sequential in the main session
+
+  file_name <- tools::file_path_sans_ext(basename(i))
+
+  out_paths <- file.path(fut_preds_clim_dfs_path,
+                         paste0(tools::file_path_sans_ext(basename(model_files)), "_", file_name, "_climOnly_preds.rds"))
+  todo <- model_files[!file.exists(out_paths)]
+  if (length(todo) == 0) next
+
+  fut_env_df <- read_rds(i)
+
+
+
+  predictions <- future_lapply(todo, function(model) {
+
+    m  <- readRDS(model)
+    sp <- m$sp
+
+    cat(sprintf("%s  %s  START %s\n", format(Sys.time(), "%F %T"), file_name, sp),
+    file = "results/final/fut_preds_climOnly/progress.log", append = TRUE)
+    
+
+      fut_env_df_annual <- fut_env_df[c("x","y",my_preds_clim)]
+      
+
+      preds_df <- data.frame(
+        fut_env_df_annual[,1:2],
+        glm    = predict(m$glm, fut_env_df_annual, type = 'response'),
+        gam    = predict(m$gam, fut_env_df_annual, type = 'response'),
+        maxent = predict(m$maxent, fut_env_df_annual, type = 'logistic'),
+        rf     = rowMeans(sapply(seq_along(m$rf), function(rep) {
+                    predict(m$rf[[rep]], fut_env_df_annual, type = "prob")[, "1"]
+                  })),
+        brt    = rowMeans(sapply(seq_along(m$brt), function(rep) {
+                    predict(m$brt[[rep]], fut_env_df_annual,
+                            n.trees = m$brt[[rep]]$gbm.call$best.trees,
+                             type = "response"
+                    )
+                 }))
+      )
+
+      preds_df$mean <- rowMeans(preds_df[, c("glm","gam","maxent","rf","brt")])
+
+    
+
+
+
+     path <- file.path(fut_preds_clim_dfs_path, paste0(sp, "_", file_name, "_climOnly_preds.rds"))
+  
+    tmp  <- paste0(path, ".tmp")
+    write_rds(preds_df, tmp)
+
+    file.rename(tmp, path)
+
+    NULL
+  },
+  future.scheduling = Inf,
+  future.packages   = c("readr","mgcv","maxnet","randomForest","gbm"))
+}
+
+plan(sequential)
+
+```
+
+
+
+## 2.2 Build the mean per SSP-RCP - Time period combination across GCMs
+
+First I need to check if any prediction contains NAs.
+
+
+
+```{r}
+
+
+fut_preds_path       <- "results/final/fut_preds_climOnly"
+fut_preds_ssptpmean_outdir <- "results/final/fut_preds_climOnly/ssp_tp_mean_fut_preds"
+
+dir.create(fut_preds_ssptpmean_outdir, showWarnings = FALSE, recursive = TRUE)
+
+species_names <- names(all_glms_clim)
+clim_models <- c('gfdl-esm4_r1i1p1f1_w5e5', 'ukesm1-0-ll_r1i1p1f1_w5e5', 'mpi-esm1-2-hr_r1i1p1f1_w5e5')
+ssps <- c('ssp126', 'ssp370')
+time_periods <- c('2041-2070','2071-2100')
+
+
+
+for (sp in species_names) {
+
+
+for(tp in time_periods) {
+  for(ssp in ssps) {
+
+sum_df <- NULL
+
+    for(mod in clim_models) {
+      
+file_name <- paste0(sp,"_env_",mod,"_",ssp,"_", tp,"_climOnly_preds.rds")
+path      <- file.path(fut_preds_path, file_name)
+
+df <- read_rds(path)      
+
+if (anyNA(df)) stop("NA in ", basename(path)) 
+
+if (is.null(sum_df)) {
+    sum_df <- df
+} else {
+    sum_df <- sum_df + df
+}
+
+
+}
+
+model_mean_df <- sum_df / 3
+
+output_files <- file.path(fut_preds_ssptpmean_outdir , paste0(sp,"_", ssp, "_",tp, "_climOnly_preds.rds"))
+write_rds(model_mean_df,output_files)
+
+    }
+}
+}
+
+
+```
+
+
+
+## 2.3 Rasterization
+
+```{r}
+
+
+fut_preds_ssptpmean_outdir <- "results/final/fut_preds_climOnly/ssp_tp_mean_fut_preds"
+fut_preds_ssptpmean_raster_outdir <- "results/final/fut_preds_climOnly/ssp_tp_mean_fut_preds/sp_raster"
+
+dir.create(fut_preds_ssptpmean_raster_outdir)
+
+(all_files <- list.files(fut_preds_ssptpmean_outdir,full.names = TRUE,pattern    = "\\.rds$"))
+
+for (i in all_files) {
+
+  df <- read_rds(i)
+  
+  filename <-  tools::file_path_sans_ext(basename(i))
+                                          
+  xy <- as.matrix(df[,c("x","y")])
+  preds <- as.matrix(df[,c("glm","gam","maxent","rf","brt","mean")])
+  
+  r <- rast(pu,nlyrs = ncol(preds))
+  names(r) <- colnames(preds)
+  values(r) <- NA
+  r[cellFromXY(pu,xy)] <- preds
+  
+  
+  writeRaster(r, file.path(fut_preds_ssptpmean_raster_outdir,paste0(filename,"_raster_pubased.tif")),overwrite = TRUE)
+
+}
+
+
+```
+
+
+## 2.4 Visualize
+
+
+```{r}
+
+
+fut_preds_ssptpmean_raster_outdir <- "results/final/fut_preds_climOnly/ssp_tp_mean_fut_preds/sp_raster"
+
+
+outdir <- 'results/final/figures/predictions/future_climOnly/pu_template'
+
+#curr_preds_r_outdir_files <- list.files(curr_preds_r_outdir, full.names = TRUE,pattern = "_curr_preds_glmgammaxent_mean_raster\\.tif$")
+fut_preds_r_outdir_files <- list.files(fut_preds_ssptpmean_raster_outdir, full.names = TRUE,pattern = "_raster_pubased\\.tif$")
+
+
+for (i in seq_along(fut_preds_r_outdir_files)) {
+  
+sp_ssp_tp <- sub("\\_raster_pubased.tif$","",basename(fut_preds_r_outdir_files[i]))
+
+r <- rast(fut_preds_r_outdir_files[i])
+
+p <- ggplot() +
+  tidyterra::geom_spatraster(data = r) +
+  facet_wrap(~lyr, ncol = 3) +
+  scale_fill_whitebox_c(palette = "muted",
+                        limits  = c(0,1)) +
+  labs(fill = "Occ. prob.", title = sp_ssp_tp) 
+  
+  
+
+
+ggsave(file.path(outdir,paste0(sp_ssp_tp,"_fut_preds_climOnly_glmgammaxentrfbrt_mean_raster_pubased.png")), plot = p, width = 10, height = 6, dpi = 150)
+
+}
+
+```
+
+
+
+
+

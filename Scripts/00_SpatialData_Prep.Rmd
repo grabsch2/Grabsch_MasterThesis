@@ -1,0 +1,1274 @@
+---
+title: "Spatial data preparation"
+output: html_notebook
+---
+
+In this script I prepared the spatial reference files for my study and the spatial files that served as input to the Prioritization. 
+Information on access to the original datasets is provided in the data access overview file in the Data folder of this repositry.
+
+#1 Preparation
+
+## 1.1 Packages
+
+```{r}
+
+library(tidyverse)
+library(terra)
+library(sf)
+
+```
+
+
+
+## 1.2 Load data
+
+See data access table in the data folder for access information.
+
+
+```{r}
+
+NDA_2025 <- read_sf('data/cdda/NatDA_2025_v01_public_EuropeEPSG3035.gpkg') #  National Designated Areas 2025
+nat2000 <- vect('data/natura_2000/Natura2000_end2021_rev1_epsg3035.shp') # Natura 2000 sites 2023
+nat2000_csv <- read.csv('data/natura_2000/Natura2000_end2023_HABITATS.csv')
+nat2000_class_csv <- read.csv('data/natura_2000/Natura2000_end2023_HABITATCLASS.csv')
+
+
+area_2025_csv <- read.csv("data/cdda/csv/NatDA_2025_v01_public_DesignatedArea.csv",sep=",") # Corresponding Meta data to NatDa_2025
+og <- vect("data/oldgrowth/EPFDB_polygones_de.shp") # Polygons of European Primary Forest Database
+
+
+ssp126_A_r <- rast("data/env/landuse/raw/ssp1a26_RunA_comp_25-04-07_AFTCodes_base2019-yr2100.nc")
+
+ssp370_A_r <- rast("data/env/landuse/raw/ssp370_RunA_comp_25-04-07_AFTCodes_base2019-yr2100.nc")
+
+```
+
+
+# 2. Planning unit (= Spatial scope of the study)
+
+## 2.1 Raster and polygon creation
+
+I compared the boundaries of the CRAFTY maps and EEA Germany boundaries and they differed especially along the German coastal lines. To not distort the distribution of landuse classes across the raster unnecessarily I decided to use CRAFTY DE's baseline year raster as the spatial reference for the study.
+
+```{r}
+
+pu_cr_r <- ssp370_A_r[[1]] # based on the baseline year 2019
+  
+```
+
+
+
+```{r}
+
+# Set all values, that are not NA (non terrestrial landscape is displaed as NA) equal 1
+pu_cr_r[!is.na(pu_cr_r)] <- 1
+
+```
+
+
+
+```{r}
+
+# Polygonize the planning unit raster, to allow for vector based terra operations
+pu_cr_poly <- as.polygons(pu_cr_r,aggregate=TRUE,na.rm=TRUE,values=FALSE)
+
+
+```
+
+
+
+```{r}
+# Visual check
+plot(pu_cr_poly)
+
+```
+
+
+## 2.2 Projection to Equal Area 3035
+
+```{r}
+
+pu_cr_r_3035 <- project(pu_cr_r,"epsg:3035")
+pu_cr_poly_3035 <- project(pu_cr_poly,"epsg:3035")
+
+```
+
+
+```{r}
+
+pu_cellsize <- terra::cellSize(pu_cr_r_3035, unit = "km") #  0.7981989
+
+```
+
+```{r}
+
+#writeRaster(pu_cr_r,"data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg4326_CraftyBased.tif",overwrite=TRUE)
+#writeRaster(pu_cr_r_3035,"data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif",overwrite=TRUE)
+
+```
+
+
+```{r}
+
+#writeVector(pu_cr_poly,file = "data/germ_adm/eea_AdminBoundaries/PlanningUnit_poly_1km_epsg4326_CraftyBased.shp",overwrite = TRUE)
+#writeVector(pu_cr_poly_3035,file = "data/germ_adm/eea_AdminBoundaries/PlanningUnit_poly_1km_epsg3035_CraftyBased.shp", overwrite = TRUE)
+
+```
+
+
+
+
+# 3 CRAFTY derived layers
+
+## 3.1 Urban
+
+### 3.1.1 Baseline
+
+```{r}
+
+urban <- ifel(ssp370_A_r[[1]] == 30,1,0) # based on crafty class 30
+
+```
+
+
+```{r}
+
+urban_3035 <- project(urban,"epsg:3035",method = "near")
+
+```
+
+
+```{r}
+
+urban_3035 <- ifel(urban_3035 == 1, 1, 0) 
+
+```
+
+
+```{r}
+
+urban_3035exp <- expanse(urban_3035,   unit = "km",byValue= TRUE) # 34890.86	km2
+
+```
+
+```{r}
+
+34890.86 / 361915 * 100 # 9.6 % of planning region covered by urban areas
+
+```
+
+
+
+```{r}
+
+#writeRaster(urban_3035,"data/PrioInput/urban_3035.tif",overwrite = TRUE)
+
+```
+
+
+### 3.3.2 SSP-specific
+
+
+For urban consderation in during prioritization I need to get urban rasters, which contain all cells, that are urban in at least one year of the CRAFTY simulation.
+
+```{r}
+
+urban_126 <- ifel(any(ssp126_A_r == 30),1,0)
+urban_370 <- ifel(any(ssp370_A_r == 30),1,0)
+
+
+```
+
+
+```{r}
+
+urban_126_3035 <- project(urban_126,"epsg:3035",method = "near")
+urban_370_3035 <- project(urban_370,"epsg:3035",method = "near")
+
+```
+
+```{r}
+
+urban_126_3035exp <- expanse(urban_126_3035,   unit = "km",byValue= TRUE)
+urban_370_3035exp <- expanse(urban_370_3035,   unit = "km",byValue= TRUE)
+
+```
+
+
+```{r}
+urban_126_3035exp # 40795.94	km2
+urban_370_3035exp # 44284.86 km2
+```
+
+
+```{r}
+
+40795.94	 / 361915 * 100 # 11 %
+44284.86	 / 361915 * 100  # 12 %
+
+
+```
+
+
+```{r}
+#
+writeRaster(urban_126_3035,"data/PrioInput/urban_126A_3035.tif",overwrite = TRUE)
+writeRaster(urban_370_3035,"data/PrioInput/urban_370A_3035.tif",overwrite = TRUE)
+
+```
+
+
+
+
+## 3.2 Peatlands (Mask)
+
+
+```{r}
+
+peatland <- ifel(ssp370_A_r[[1]] == 29,1,0) # based on crafty class 29
+
+```
+
+
+```{r}
+
+peatland_3035 <- project(peatland,"epsg:3035",method = "near")
+
+```
+
+
+```{r}
+
+writeRaster(peatland_3035,"data/peatland/CRAFTY_Extraction(peatland_crafty_3035.tif",overwrite = TRUE)
+
+```
+
+
+
+# 4 Nationally Protected Areas (incl. StPAs, Natura2000)
+
+## 4.1 Natura 2000 sites
+
+See data access table in data folder.
+
+### 4.1.1 Filter relevant sites
+
+
+Terrestrial areas in Germany
+ 
+
+
+```{r}
+
+natura_2000_merge <- vect("data/natura_2000/natura_2000_merge.gpkg")
+
+
+```
+
+
+```{r}
+
+nat2000_de <- nat2000[nat2000$MS == "DE",]
+
+```
+
+
+
+```{r}
+
+# Merge spatial data with site level information  from the tabular data by Sitecode
+nat2000_de_merge <- merge(nat2000_de,nat2000_csv,by = "SITECODE")
+nat2000_de_merge <- merge(nat2000_de_merge,nat2000_class_csv,by = "SITECODE")
+
+```
+
+
+
+
+```{r}
+
+nat2000_de_merge_marine <- natura_2000_merge[natura_2000_merge$DESCRIPTION.y == "Marine areas, Sea inlets",]
+natura2000_de_terr <- natura_2000_merge[natura_2000_merge$DESCRIPTION.y != "Marine areas, Sea inlets",]
+
+
+```
+
+
+```{r}
+rm(natura_2000_merge)
+```
+
+
+
+```{r}
+
+#writeVector(nat2000_de_merge, "data/natura_2000/natura_2000_merge.gpkg", overwrite = TRUE)
+#writeVector(nat2000_de_merge_marine, "data/natura_2000/natura_2000_merge_marine.gpkg", overwrite = TRUE)
+#writeVector(natura2000_de_terr, "data/natura_2000/natura_2000_merge_terrestrial.gpkg", overwrite = TRUE)
+
+```
+
+
+
+
+```{r}
+
+# dissolve boundaries b
+agg_natura2000 <- terra::aggregate(natura2000_de_terr,dissolve = TRUE)
+
+
+```
+
+```{r}
+
+#writeVector(agg_natura2000, "data/natura_2000/natura_2000_aggreg.gpkg", overwrite = TRUE)
+
+```
+
+
+### 4.1.2 Rasterization
+
+```{r}
+
+# extract the natura 2000 areas from within the planning region
+natura2000_Germ_terrestrialEnough_agg_pu_vect <- terra::intersect(agg_natura2000,pu_cr_poly_3035)
+
+```
+
+
+
+```{r}
+# Calculate the extent of natura 2000 sites to later determine the optimal threshold for binarization to match in extent
+(expanse_agg_natura2000_terrestrialEnough_pu_vect <- expanse(natura2000_Germ_terrestrialEnough_agg_pu_vect,unit = "km",transform = TRUE)) #  34633.35
+
+expanse_agg_natura2000_terrestrialEnough_pu_vect / 361195.3 * 100 # 9.588537
+
+```
+
+
+```{r}
+# Obtain the fraction of each grid cell, covered by a natura 2000 polygon
+frac_natura2000 <- rasterize(natura2000_Germ_terrestrialEnough_agg_pu_vect, pu_cr_r_3035, cover = TRUE) 
+
+```
+
+
+```{r}
+
+natura2000_bin_04 <- ifel(frac_natura2000 >= 0.4,1,0)
+
+
+(natura2000_bin_04_extentbased <- expanse(natura2000_bin_04,unit = "km",byValue = TRUE)) #  
+(prop_natura2000_bin_04_ext <- natura2000_bin_04_extentbased$area / 361195.3 * 100) #  9.56746 -> 0.4 threshold allowed to match the spatial extent of the vector closely
+
+```
+
+```{r}
+# Binarize 
+natura2000_bin_04 <- ifel(is.na(natura2000_bin_04), 0, natura2000_bin_04)
+natura2000_bin_04 <- mask(natura2000_bin_04,pu_cr_r_3035)
+
+```
+
+
+```{r}
+
+natura2000_urban_inters_126 <- mask(natura2000_bin_04, urban_126_3035,maskvalues = 0) 
+(natura2000_urb_overlap_exp <- expanse(natura2000_urban_inters_126,   unit = "km",byValue= TRUE) ) # 1378.489km² overlap, 28270 km² urban outside NDAs
+
+1378.489 /  34633.35	 * 100 # 5.6 % of NDA are located in urban areas.
+
+natura2000_urban_inters_370 <- mask(natura2000_bin_04, urban_370_3035,maskvalues = 0) 
+(natura2000_urb_overlap_exp <- expanse(natura2000_urban_inters_370,   unit = "km",byValue= TRUE) ) # 1569.259 km² overlap, 28270 km² urban outside NDAs
+
+1569.259  /  34633.35	 * 100 # 5.6 % of NDA are located in urban areas.
+
+
+natura2000_urban_inters <- mask(natura2000_bin_04, urban_3035,maskvalues = 0) 
+(natura2000_urb_overlap_exp <- expanse(natura2000_urban_inters,   unit = "km",byValue= TRUE) ) # 1107.90	 km² overlap, 28270 km² urban outside NDAs
+
+1107.90 /  34633.35	 * 100 # 5.6 % of NDA are located in urban areas.
+
+
+
+```
+```{r}
+
+writeRaster(natura2000_bin_04,"data/cdda/PrioInput/natura2000_bin_04.tif",overwrite = TRUE) # 
+
+```
+
+
+## 4.2 Nationally designated areas (NDAs)
+
+
+NDA data come in ETRS89-extended / LAEA Europe
+
+### 4.2.1 Filter relevant sites
+
+
+```{r}
+# Filter for Germany
+NDA_2025_Germ <- NDA_2025[NDA_2025$cddaCountryCode == "DE",]
+
+```
+
+
+```{r}
+
+# Merge csv information and spatial information by cddaID
+NDA_2025_Germ_merge <- merge(NDA_2025_Germ,area_2025_csv,by="cddaId")
+
+```
+
+
+
+Some of the protected areas are classified based on the major ecosystem type ("majorEcos0") "marine" and marineAndTerrestrial".
+As the biodiversity strategy sets seperated targets for terrestrial and marine protection, I focus on terrestrial protected areas. However, the mixed type areas also contain protected terrestrial areas and i need to find a solution to consider these terrestrial areas into my area-based budget planning for the priotization.
+I decided to include protected areas of the major ecosystem type "marineAndTerrestrial", if their marine share is below 50%.
+
+
+```{r}
+
+# Filter for not-marine and not-marineAndTerrestrial if marineAreaPercentage is < 50 % of the pa
+(NDA_2025_Germ_terrestrialEnough <- NDA_2025_Germ_merge[
+  (NDA_2025_Germ_merge$majorEcosystemType != "marine") & 
+    (NDA_2025_Germ_merge$majorEcosystemType != "marineAndTerrestrial" | NDA_2025_Germ_merge$ marineAreaPercentage < 50),
+  ])
+ 
+ 
+```
+
+
+```{r}
+
+NDA_2025_Germ_terrestrialEnough_df <- as.data.frame(NDA_2025_Germ_terrestrialEnough)
+
+```
+
+
+```{r}
+# See distribution of marine area percentages in the marine-terrestrial areas
+summary(NDA_2025_Germ_terrestrialEnough_df$marineAreaPercentage)
+
+```
+ Min. 1st Qu.  Median    Mean 3rd Qu.    Max.    NA's 
+    1.0     7.0    21.0    21.6    31.5    47.0   18138 
+    
+
+#### 4.2.2.1 Create  strict protection (StPAs) subset
+
+```{r}
+
+# Subset strict protection categories: folliwing Cazzolla et al., 2023 (strict protection target can be assessed best by IUCN categories I + II)
+NDA_strict_2025_terrestrialEnough <- NDA_2025_Germ_terrestrialEnough[NDA_2025_Germ_terrestrialEnough$iucnCategory %in% c("I","II"),]
+
+```
+
+
+
+### 4.2.2 Process NDA and StPAs, rasterize
+
+```{r}
+
+# Vectorize the overall terrestrial PAs and strict protection terrestrial PAs
+NDA_2025_Germ_terrestrialEnough_vect <- vect(NDA_2025_Germ_terrestrialEnough)
+NDA_strict_2025_terrestrialEnough_vect <- vect(NDA_strict_2025_terrestrialEnough )
+
+```
+
+
+
+```{r}
+
+#writeVector(NDA_2025_Germ_terrestrialEnough_vect,"C:/Users/leon/Desktop/Master/Advanced/R/grabsch_am2025/data/cdda/PrioInput/NDA_Germ_2025_terrestrialEnough.shp")
+#writeVector(NDA_strict_2025_terrestrialEnough_vect,"C:/Users/leon/Desktop/Master/Advanced/R/grabsch_am2025/data/cdda/PrioInput/NDA_strict_2025_terrestrialEnough.shp")
+
+```
+
+
+
+```{r}
+
+NDA_2025_Germ_terrestrialEnough_pu_vect <- terra::intersect(NDA_2025_Germ_terrestrialEnough_vect,pu_cr_poly_3035)
+NDA_strict_2025_terrestrialEnough_pu_vect <- terra::intersect(NDA_strict_2025_terrestrialEnough_vect,pu_cr_poly_3035)
+
+
+```
+
+
+
+
+I dissolve both the cropped and uncropped objects to compare the area extent from both.
+I need to know the area for two purposes:
+  1. Get the share of Germany, that is covered by strictly protected areas to define my PrioritizeR budget. -> i take the area value of all terrestrial (before cropped to PU), to account for the full curent state. My budget will still only be applied to terrestrial areas within the planning unit boundaries.
+  2. Get the share of Germany, that is covered by any type of terrestrial protected area (including strict protection) to have a reference for rasterization of       protected area polygons, based on the cell-proportion threshold that allows to approach the polygon based protected area extend as close as feasible. -> for higher level of spatial accuracy in rasterization, I will define the cell-proportion that serves as threshold for for binary rasterization of the protected areas. 
+  
+
+
+```{r}
+
+agg_NDA_2025_Germ_terrestrialEnough_pu_vect <- terra::aggregate(NDA_2025_Germ_terrestrialEnough_pu_vect,dissolve = TRUE)
+agg_NDA_strict_2025_terrestrialEnough_pu_vect <- terra::aggregate(NDA_strict_2025_terrestrialEnough_pu_vect,dissolve = TRUE)
+
+```
+
+
+```{r}
+
+agg_NDA_2025_Germ_terrestrialEnough_vect <- terra::aggregate(NDA_2025_Germ_terrestrialEnough_vect,dissolve = TRUE)
+agg_NDA_strict_2025_terrestrialEnough_vect <- terra::aggregate(NDA_strict_2025_terrestrialEnough_vect,dissolve = TRUE)
+
+```
+
+
+
+```{r}
+
+
+# writeVector(agg_NDA_2025_Germ_terrestrialEnough_pu_vect,"data/cdda/PrioInput/agg_dissolved_NDA_2025_terrestrialEnough_intersected_agg_pu_cr.shp")
+# 
+# writeVector(agg_NDA_strict_2025_terrestrialEnough_pu_vect,"data/cdda/PrioInput/agg_dissolved_NDA_strict_2025_terrestrialEnough_intersected_agg_pu_cr.shp")
+# 
+# writeVector(agg_NDA_2025_Germ_terrestrialEnough_vect ,"data/cdda/PrioInput/agg_dissolved_NDA_2025_Germ_terrestrialEnough.shp")
+# 
+# writeVector(agg_NDA_strict_2025_terrestrialEnough_vect,"data/cdda/PrioInput/agg_dissolved_NDA_strict_2025_terrestrialEnough.shp")
+
+
+```
+
+
+
+
+
+```{r}
+
+(expanse_pu_cr <- expanse(pu_cr_r_3035,unit="km",transform = TRUE,byValue = TRUE)) #361195.3	
+(expanse_pu_cr_poly <- expanse(pu_cr_poly_3035,unit="km",transform = TRUE)) # 361209.5
+
+
+(expanse_agg_NDA_2025_Germ_terrestrialEnough_pu_vect <- expanse(agg_NDA_2025_Germ_terrestrialEnough_pu_vect,unit = "km",transform = TRUE)) # 119785.8
+(expanse_agg_NDA_2025_Germ_terrestrialEnough_vect <- expanse(agg_NDA_2025_Germ_terrestrialEnough_vect, unit = "km", transform = TRUE)) #   119968.7
+
+
+(expanse_agg_NDA_strict_2025_terrestrialEnough_pu_vect <- expanse(agg_NDA_strict_2025_terrestrialEnough_pu_vect,unit = "km",transform = TRUE)) # 1716.898
+(expanse_agg_NDA_strict_2025_Germ_terrestrialEnough_vect <- expanse(agg_NDA_strict_2025_terrestrialEnough_vect, unit = "km", transform = TRUE)) #1719.08
+
+```
+
+
+
+
+
+```{r}
+
+# Terrestrial and marine-terrestrial with marine share < 50% Strict protection areas cropped by CRAFTY DE based PU
+ # 0.3321303 -> about 33 %
+(prop_strict_terrestrial_pu_cr <- expanse_agg_NDA_strict_2025_Germ_terrestrialEnough_vect / expanse_pu_cr * 100)  # 0.48 % -> about 0.5%. Strict protection share in Ger 0.6% in 2023 (Cazolla et al., 2023)
+
+
+```
+
+
+
+```{r}
+
+(prop_germ_terrestrial_pu_pu_cr <- expanse_agg_NDA_2025_Germ_terrestrialEnough_pu_vect / expanse_pu_cr * 100 ) # 33 %
+(prop_strict_terrestrial_pu_pu_cr <- expanse_agg_NDA_strict_2025_terrestrialEnough_pu_vect / expanse_pu_cr * 100)  # 0.48 % -> about 0.5%. Strict protection share in Ger 0.6% in 2023 (Cazolla et al., 2023)
+
+```
+
+
+
+
+```{r}
+
+# Get fractional cover
+frac_NDA_Germ <- rasterize(agg_NDA_2025_Germ_terrestrialEnough_pu_vect, pu_cr_r_3035, cover = TRUE) 
+frac_NDA_strict <- rasterize(agg_NDA_strict_2025_terrestrialEnough_pu_vect,pu_cr_r_3035,cover = TRUE)
+
+```
+
+
+
+
+```{r}
+
+#writeRaster(frac_NDA_Germ,"data/cdda/fraction_raster_NDA_Germ_2025_pu_cr_3035.tif")
+#writeRaster(frac_NDA_strict,"data/cdda/fraction_raster_NDA_strict_2025_pu_cr_3035.tif")
+
+```
+
+
+#### 4.2.2.1 NDA rasterization and overlap with urban
+
+```{r}
+
+NDA_Ger_bin_05 <- ifel(frac_NDA_Germ >= 0.5,1,0)
+
+
+(NDA_Ger_bin_05_extentbased <- expanse(NDA_Ger_bin_05,unit = "km",byValue = TRUE)) #  119282.02	
+(prop_NDA_Ger_bin_05_ext <- NDA_Ger_bin_05_extentbased$area / expanse_pu_cr$area * 100) # 33% 
+
+
+
+```
+
+
+```{r}
+
+NDA_Ger_bin_05 <- ifel(is.na(NDA_Ger_bin_05), 0, NDA_Ger_bin_05)
+NDA_Ger_bin_05 <- mask(NDA_Ger_bin_05,pu_cr_r_3035)
+
+```
+
+
+
+```{r}
+
+NDA_urban_inters_126 <- mask(NDA_Ger_bin_05, urban_126_3035,maskvalues = 0) 
+(NDA_urb_overlap_exp <- expanse(NDA_urban_inters_126,   unit = "km",byValue= TRUE) ) # 7789.621km² overlap, 28270 km² urban outside NDAs
+
+7789.621 / 119282.02	 * 100 #  6.5 % of NDA are located in urban areas.
+
+NDA_urban_inters_370 <- mask(NDA_Ger_bin_05, urban_370_3035,maskvalues = 0) 
+(NDA_urb_overlap_exp <- expanse(NDA_urban_inters_370,   unit = "km",byValue= TRUE) ) # 8737.083 km² overlap, 28270 km² urban outside NDAs
+
+8737.083  / 119282.02	 * 100 # 7.3 % of NDA are located in urban areas.
+
+
+NDA_urban_inters <- mask(NDA_Ger_bin_05, urban_3035,maskvalues = 0) 
+(NDA_urb_overlap_exp <- expanse(NDA_urban_inters,   unit = "km",byValue= TRUE) ) # 6620.26 km² overlap, 28270 km² urban outside NDAs
+
+6620.26 / 119282.02	 * 100 # 5.6 % of NDA are located in urban areas.
+
+
+
+```
+
+
+#### 4.2.2.2 StPA rasterization and overlap calculations
+
+
+0.475338	% for strict
+
+```{r}
+
+
+NDA_strict_bin_05 <- ifel(frac_NDA_strict >= 0.5,1,0)
+
+
+
+(NDA_strict_bin_05_extentbased <- expanse(NDA_strict_bin_05,unit = "km",byValue = TRUE)) #  1722.5128	
+(prop_NDA_strict_bin_05_ext <- (NDA_strict_bin_05_extentbased$area / expanse_pu_cr$area * 100) ) # 0.4768924
+
+
+```
+
+
+```{r}
+
+NDA_strict_bin_05 <- ifel(is.na(NDA_strict_bin_05), 0, NDA_strict_bin_05)
+NDA_strict_bin_05  <- mask(NDA_strict_bin_05,pu_cr_r_3035)
+(NDA_strict_bin_05_extentbased <- expanse(NDA_strict_bin_05,unit = "km",byValue = TRUE)) #  1721.715
+
+```
+
+
+```{r}
+
+PA_strict_urban_inters_126 <- mask(NDA_strict_bin_05, urban_126_3035,maskvalues = 0) 
+(PA_strict_urban_overlap_exp <- expanse(PA_strict_urban_inters_126,   unit = "km",byValue= TRUE) ) # 7789.621km² overlap, 28270 km² urban outside NDAs
+
+4.789192 / 1721.715	 * 100 #  0.28 % of NDA are located in urban areas.
+
+PA_strict_urban_inters_370 <- mask(NDA_strict_bin_05, urban_370_3035,maskvalues = 0) 
+(PA_strict_urban_overlap_exp <- expanse(PA_strict_urban_inters_370,   unit = "km",byValue= TRUE) ) # 8737.083 km² overlap, 28270 km² urban outside NDAs
+
+5.587391	 / 1721.715	 * 100 # 0.32% of NDA are located in urban areas.
+
+
+PA_strict_urban_inters <- mask(NDA_strict_bin_05, urban_3035,maskvalues = 0)
+(PA_strict_urb_overlap_exp <- expanse(PA_strict_urban_inters,   unit = "km",byValue= TRUE))
+
+3.990994	 / 1721.715	 * 100 # 0.23 % of NDA are located in urban areas.
+
+
+
+```
+
+```{r}
+
+StPA_nourb <- ifel(urban_3035 == 1,0,NDA_strict_bin_05)
+StPA_nourb_126 <- ifel(urban_126_3035 == 1,0,NDA_strict_bin_05)
+StPA_nourb_370 <- ifel(urban_370_3035 == 1,0,NDA_strict_bin_05)
+
+
+```
+
+
+```{r}
+
+NDAtotal_strict_inters <- mask(NDA_strict_bin_05, NDA_Ger_bin_05,maskvalues = 0)
+(NDAtotal_strict_inters_exp <- expanse(NDAtotal_strict_inters,   unit = "km",byValue= TRUE))
+
+```
+
+
+
+
+
+```{r}
+
+# writeRaster(NDA_Ger_bin_05,"data/cdda/PrioInput/NDA_Ger_2025_bin05.tif",overwrite = TRUE) # 
+# writeRaster(NDA_strict_bin_05,"data/cdda/PrioInput/NDA_strict_2025_bin05.tif", overwrite = TRUE)
+# writeRaster(StPA_nourb,"data/cdda/PrioInput/StPA_nourb.tif", overwrite = TRUE)
+# writeRaster(StPA_nourb_126,"data/cdda/PrioInput/StPA_nourb_ssp126.tif", overwrite = TRUE)
+# writeRaster(StPA_nourb_370,"data/cdda/PrioInput/StPA_nourb_ssp370.tif", overwrite = TRUE)
+
+
+```
+
+# 5 European primary forest data (Sabatini)
+
+## 5.1 Projection and rasterization
+
+```{r}
+
+og_proj <- project(og, crs(pu_cr_r_3035))
+
+
+```
+
+
+
+
+
+```{r}
+
+expanse_og_Germ <- expanse(og_proj,unit = "km",transform = TRUE)
+sum(expanse_og_Germ,na.rm=TRUE) # 56.19213
+
+```
+
+
+
+```{r}
+
+frac_og <- rasterize(og_proj, pu_cr_r_3035, cover = TRUE)
+
+```
+
+
+
+
+```{r}
+
+
+(prop_og <- 56.19213 / expanse_pu_cr$area * 100) # 0.016 % of Germany (based CRAFTY DE based planning unit )
+
+
+
+```
+
+
+
+```{r}
+
+og_Ger_bin_042 <- ifel(frac_og >= 0.42,1,0)
+
+
+(OG_bin_042_extentbased <- expanse(og_Ger_bin_042,unit = "km",byValue = TRUE)) #  55.87391	
+(OG_bin_042_ext <- (OG_bin_042_extentbased$area / expanse_pu_cr$area * 100) ) # 0.01546917
+
+```
+
+
+```{r}
+
+og_bin_042 <- ifel(is.na(og_Ger_bin_042), 0, og_Ger_bin_042)
+og_bin_042 <- mask(og_bin_042 ,pu_cr_r_3035)
+(og_bin_042_extentbased <- expanse(og_bin_042,unit = "km",byValue = TRUE)) #  55.87391
+
+```
+
+
+
+## 5.2 Urban overlap (no overlap)
+
+```{r}
+
+og_urban_inters_126 <- mask(og_bin_042, urban_126_3035,maskvalues = 0) 
+(og_urban_overlap_exp <- expanse(og_urban_inters_126,   unit = "km",byValue= TRUE) ) # 
+
+
+
+og_urban_inters_370 <- mask(og_bin_042, urban_370_3035,maskvalues = 0) 
+(og_urban_overlap_exp <- expanse(og_urban_inters_370,   unit = "km",byValue= TRUE) ) # 
+
+
+
+og_urban_inters <- mask(og_Ger_bin_042, urban_3035,maskvalues = 0)
+og_urb_overlap_exp <- expanse(og_urban_inters,   unit = "km",byValue= TRUE) 
+
+
+
+```
+
+No overlap between existing oldgrowth forests and current, as well as simulated future urban areas.
+
+
+```{r}
+# Overlap of oldgrowth forests and NDAs
+og_NDA_inters <- mask(og_Ger_bin_042, NDA_Ger_bin_05,maskvalues = 0)
+(og_NDA_inters_exp <- expanse(og_NDA_inters,   unit = "km",byValue= TRUE)) # 52.68111	km2 of oldgrowth forests are located in NDAs
+
+
+# Overlap of oldgrowth forests and StPAs
+og_strict_inters <- mask(og_Ger_bin_042, NDA_strict_bin_05,maskvalues = 0)
+(og_strict_inters_exp <- expanse(og_strict_inters,   unit = "km",byValue= TRUE)) # 43.10273	 km2
+
+
+```
+
+
+```{r}
+
+52.68111	/ 55.87391 * 100 # 94 % of oldgrowth forests protected by NDAs
+43.10273	 / 55.87391 * 100 # // %77 % of oldgrowth forests protected by strictly protected areas
+
+```
+
+
+```{r}
+
+og_nourb <- ifel(urban_3035 == 1,0,og_Ger_bin_042)
+og_nourb_126 <- ifel(urban_126_3035 == 1,0,og_Ger_bin_042)
+og_nourb_370 <- ifel(urban_370_3035 == 1,0,og_Ger_bin_042)
+
+```
+
+
+
+
+```{r}
+
+# writeRaster(og_Ger_bin_042,"data/oldgrowth/PrioInput/Oldgrowth_Ger_binarized_042.tif")
+# writeRaster(og_nourb,"data/oldgrowth/PrioInput/Oldgrowth_Ger_binarized_042_nourub.tif")
+# writeRaster(og_nourb_126,"data/oldgrowth/PrioInput/Oldgrowth_Ger_binarized_042_nourub_ssp126.tif")
+# writeRaster(og_nourb_370,"data/oldgrowth/PrioInput/Oldgrowth_Ger_binarized_042_nourub_ssp370.tif")
+
+
+```
+
+
+
+
+# 6 PrioritizeR layers
+
+## 6.1 Load files created in this script
+
+```{r}
+
+pu_cr_r_3035 <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif")
+
+```
+
+
+```{r}
+
+urban_3035 <- rast("data/PrioInput/urban_3035.tif")
+
+urban_126_3035 <- rast("data/PrioInput/urban_126A_3035.tif")
+
+urban_370_3035 <- rast("data/PrioInput/urban_370A_3035.tif")
+
+```
+
+
+## 6.2 Prepare locked in layers (SSP wise, because of urban exclusion)
+
+
+One layer that comprises the binarized Oldgrowth, strictprotection pas and peatlands.
+
+
+```{r}
+
+
+NDA_strict_bin_05 <- rast("data/cdda/PrioInput/NDA_strict_2025_bin05.tif")
+og_bin_042 <- rast("data/oldgrowth/PrioInput/Oldgrowth_Ger_binarized_042.tif")
+peatland_3035 <- rast("data/peatland/CRAFTY_Extraction(peatland_crafty_3035.tif")
+
+
+```
+
+
+```{r}
+
+plot(NDA_strict_bin_05)
+plot(og_bin_042)
+plot(peatland_3035 )
+
+```
+
+
+
+
+```{r}
+
+locked_in <- max(NDA_strict_bin_05, 
+                 og_bin_042, 
+                 peatland_3035, 
+                 na.rm = TRUE)
+
+```
+
+
+
+
+```{r}
+
+NDA_strict_bin_05_ones_only <- terra::ifel(NDA_strict_bin_05 == 1, NDA_strict_bin_05, NA)
+(exp_NDA_strict_bin_05 <- terra::expanse(NDA_strict_bin_05_ones_only, unit = "km", transform = TRUE))
+
+
+og_Ger_bin_042_ones_only <- terra::ifel(og_bin_042 == 1, og_bin_042, NA)
+(exp_og_Ger_bin_042 <- terra::expanse(og_Ger_bin_042_ones_only,unit = "km", transform = TRUE))
+
+peatland_3035_ones_only <- terra::ifel(peatland_3035 == 1, peatland_3035, NA)
+(exp_peatland_3035 <- terra::expanse(peatland_3035_ones_only,unit = "km", transform = TRUE))
+
+
+locked_in_ones_only <- terra::ifel(locked_in == 1, locked_in, NA)
+(exp_locked_in <- terra::expanse(locked_in_ones_only, unit = "km",transform =TRUE)) # plausible
+
+
+```
+
+```{r}
+(expanse_pu_cr <- expanse(pu_cr_r_3035, unit = "km",byValue = TRUE)) # 361195.3	
+```
+
+
+
+
+```{r}
+
+(locked_in_prop <- 6451.84			/ expanse_pu_cr$area * 100 ) #  1.786247 % before exclusion of urban areas
+
+
+```
+
+```{r}
+
+locked_in_urban_inters_126 <- mask(locked_in, urban_126_3035,maskvalues = 0)
+(locked_in_urban_inters_exp <- expanse(locked_in_urban_inters_126,   unit = "km",byValue= TRUE))  # 153.25
+
+locked_in_urban_inters_370 <- mask(locked_in, urban_370_3035,maskvalues = 0)
+(locked_in_urban_inters_exp <- expanse(locked_in_urban_inters_370,   unit = "km",byValue= TRUE))  # 231.47
+
+locked_in_urban_inters <- mask(locked_in, urban_3035,maskvalues = 0)
+(locked_in_urban_inters_exp <- expanse(locked_in_urban_inters,   unit = "km",byValue= TRUE))  # 3.990994
+
+
+```
+
+
+
+```{r}
+
+locked_in_nourb_126 <- ifel(urban_126_3035 == 1, 0, locked_in) # exclude urban sites, to avoid contradictory orders in priorization solution, as some 
+
+(locked_in_nourb_exp <- expanse(locked_in_nourb_126 ,   unit = "km",byValue= TRUE)) # 6447
+
+6298 / expanse_pu_cr$area * 100 #  1.74%
+
+
+locked_in_nourb_370 <- ifel(urban_370_3035 == 1, 0, locked_in) # exclude urban sites, to avoid contradictory orders in priorization solution, as some 
+
+(locked_in_nourb_exp <- expanse(locked_in_nourb_370 ,   unit = "km",byValue= TRUE)) # 6447
+
+6220 / expanse_pu_cr$area * 100 #  1.72%
+
+
+locked_in_nourb <- ifel(urban_3035 == 1, 0, locked_in) # exclude urban sites, to avoid contradictory orders in priorization solution, as some 
+
+(locked_in_nourb_exp <- expanse(locked_in_nourb ,   unit = "km",byValue= TRUE)) # 6447
+
+6447 / expanse_pu_cr$area * 100 #  1.784
+
+
+```
+
+
+```{r}
+
+#writeRaster(locked_in,"data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold.tif",overwrite = TRUE)
+#writeRaster(locked_in_nourb ,"data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb.tif",overwrite = TRUE)
+
+#writeRaster(locked_in_nourb_126 ,"data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb126.tif",overwrite = TRUE)
+
+#writeRaster(locked_in_nourb_370 ,"data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb370.tif",overwrite = TRUE)
+
+
+```
+
+
+## 6.3 Prepare locked out layer
+
+### 6.3.1 Inside Scenario (all areas outside of existing PAs, not locked-in areas, non-urban areas)
+
+Strict protection areas will designated through upgrading existing PAs, further I will lock out urban areas. As some PAs are located in areas classified as urban in crafty, I will quantify the share of PAs that is located in urban areas.
+
+
+
+```{r}
+
+NDA_Ger_bin_05 <- rast("data/cdda/PrioInput/NDA_Ger_2025_bin05.tif")
+natura2000_bin_04 <- rast("data/cdda/PrioInput/natura2000_bin_04.tif") # 
+
+```
+
+
+```{r}
+
+unprotected      <- 1 - NDA_Ger_bin_05 -  natura2000_bin_04   # NA already resolved
+
+```
+
+
+```{r}
+
+
+locked_out_126 <- max(unprotected,urban_126_3035,na.rm = TRUE)
+locked_out_370 <- max(unprotected,urban_370_3035,na.rm = TRUE)
+
+
+
+```
+
+
+
+```{r}
+
+(expanse_locked_out <- expanse(locked_out_126,unit="km",byValue = TRUE)) # 239003
+
+239003.8 / 361915 * 100 # 66% not available 
+
+
+
+(expanse_locked_out <- expanse(locked_out_370,unit="km",byValue = TRUE)) # 240008.
+
+240008.8/ 361915 * 100 # 66% not available 
+
+
+```
+
+
+```{r}
+
+locked_out_126_insidescen <- ifel(locked_in_nourb_126== 1,0,locked_out_126)
+(locked_out_126_insidescen_exp  <- expanse(locked_out_126_insidescen,unit="km",byValue = TRUE)) # 237113.7	
+
+237113.7 / 361915 * 100 # 65.51641 not available 
+plot(locked_out_126_insidescen )
+
+
+locked_out_370_insidescen <- ifel(locked_in_nourb_370== 1,0,locked_out_370)
+(locked_out_370_insidescen_exp  <- expanse(locked_out_370_insidescen,unit="km",byValue = TRUE)) # 238164.1	
+
+238164.1 / 361915 * 100 # 65.80664 not available 
+plot(locked_out_370_insidescen )
+
+```
+
+
+```{r}
+
+#writeRaster(locked_out,"data/PrioInput/lockedout_problemI_pu_cr_based_3035_correctedthresh.tif",overwrite = TRUE)
+writeRaster(locked_out_126_insidescen,"data/PrioInput/lockedout_problemI_pu_cr_based_3035_correctedthresh_ssp126_InsideScenario.tif",overwrite = TRUE)
+writeRaster(locked_out_370_insidescen,"data/PrioInput/lockedout_problemI_pu_cr_based_3035_correctedthresh_ssp370_InsideScenario.tif",overwrite = TRUE)
+
+```
+
+
+
+
+### 6.3.2  Beyond scenario
+
+
+
+
+```{r}
+
+locked_out_126_beyondscen <- ifel(locked_in_nourb_126 == 1,0,urban_126_3035) # must be same extend as urban_3035
+locked_out_370_beyondscen <- ifel(locked_in_nourb_370 == 1,0,urban_370_3035) # must be same extend as urban_3035
+
+
+```
+
+```{r}
+
+(urban_126_ext <- expanse(urban_126_3035,unit = "km",byValue = TRUE)) # 40795.94
+(locked_out_beyondscen_126_exp <- expanse(locked_out_126_beyondscen,unit="km",byValue = TRUE)) # 40795.94
+40795.94/ 361915 * 100 # 11 % excluded
+
+(urban_370_ext <- expanse(urban_370_3035,unit = "km",byValue = TRUE)) # 44284.86
+(locked_out_beyondscen_370_exp <- expanse(locked_out_370_beyondscen,unit="km",byValue = TRUE)) # 44284.86
+44284.86/ 361915 * 100 # 12 %% excluded
+
+
+
+```
+
+
+
+```{r}
+
+# writeRaster(locked_out_126_beyondscen,"data/PrioInput/locked_out_pu_cr_based_3035_correctedthresh_ssp126_beyond.tif",overwrite = TRUE)
+# writeRaster(locked_out_370_beyondscen,"data/PrioInput/locked_out_pu_cr_based_3035_correctedthresh_ssp370_beyond.tif",overwrite = TRUE)
+
+```
+
+
+
+
+
+## 6.4 Create also Protected areas rasters per SSP (exclude urban areas)
+
+```{r}
+
+
+(expanse_nda <- expanse(NDA_Ger_bin_05,unit="km",byValue = TRUE)) #119272.4	 
+(expanse_natura <- expanse(natura2000_bin_04,unit="km",byValue = TRUE)) #134417.	 
+
+(expanse_unprotected <- expanse(unprotected,unit="km",byValue = TRUE)) # 230700
+
+119272 / 361915 * 100 # 33
+34417 / 361915 * 100 # 9.5 %
+230700 / 361915 * 100 # 64 %
+
+```
+
+```{r}
+
+NDA_natura2000_inters <- mask(NDA_Ger_bin_05, natura2000_bin_04,maskvalues = 0)
+NDA_natura2000_overlap_exp <- expanse(NDA_natura2000_inters,   unit = "km",byValue= TRUE) # 23195.65	 of 
+NDA_natura2000_overlap_exp
+23195.65	/ (23195.65	+ 11221.88) * 100 # 67.39487 of all natura 2000 sites are located in NDA
+
+
+```
+
+
+```{r}
+
+PA_network <- max(NDA_Ger_bin_05,natura2000_bin_04,na.rm = TRUE) 
+(PA_expanse <- expanse(PA_network,unit = "km", byValue = TRUE)) # 130494.
+
+130494 / expanse_pu_cr$area * 100 # 36 %
+
+
+```
+
+
+```{r}
+
+#writeRaster(unprotected,"data/PrioInput/unprotecte_pu_cr_based_3035_correcthresh.tif",overwrite = TRUE)
+#writeRaster(PA_network,"data/PrioInput/PA_network_NDA+NATURA2000.tif",overwrite = TRUE)
+
+```
+
+
+
+
+```{r}
+
+# As I exclude urban areas in Problem II
+
+
+PA_urban_inters126 <- mask(PA_network , urban_126_3035,maskvalues = 0)
+(PA_urb_overlap_exp_126 <- expanse(PA_urban_inters126,   unit = "km",byValue= TRUE) )# 8303.6	km2
+
+PA_urb_overlap_exp_126$area[PA_urb_overlap_exp_126$value == 1] / PA_expanse$area[PA_expanse$value == 1] 	* 100 # 6.3636 of all PAs located in  urban areas
+
+PA_nourb_126 <- mask(PA_network , urban_126_3035, maskvalues = 1)   # urban cells -> NA
+(PA_nourb_126_exp <- expanse(PA_nourb_126, unit = "km", byValue = TRUE)) # 122191.5 km2 
+
+
+
+PA_nourb_126 <- ifel(urban_126_3035 == 1,0,PA_network)
+  
+```
+
+```{r}
+
+# As I exclude urban areas in Problem II
+
+PA_urban_inters370 <- mask(PA_network , urban_370_3035,maskvalues = 0)
+(PA_urb_overlap_exp_370 <- expanse(PA_urban_inters370,   unit = "km",byValue= TRUE)) # 9308.
+
+PA_urb_overlap_exp_370$area[PA_urb_overlap_exp_370$value == 1] / PA_expanse$area[PA_expanse$value == 1] 	* 100 # 7.13%of all PAs located in  urban areas
+
+PA_nourb_370 <- mask(PA_network , urban_370_3035, maskvalues = 1)   # urban cells -> NA
+
+(PA_nourb_370_exp <- expanse(PA_nourb_370, unit = "km", byValue = TRUE)) # 121186  km2
+
+PA_nourb_370 <- ifel(urban_370_3035 == 1,0,PA_network)
+
+```
+
+
+```{r}
+
+PA_nourb <- ifel(urban_3035 == 1,0, PA_network)   # urban cells -> NA
+
+```
+
+
+
+```{r}
+
+writeRaster(PA_nourb,"data/PrioInput/PA_network_NDA+NATURA2000_2019.tif",overwrite = TRUE)
+writeRaster(PA_nourb_126,"data/PrioInput/PA_network_NDA+NATURA2000_ssp126.tif",overwrite = TRUE)
+writeRaster(PA_nourb_370,"data/PrioInput/PA_network_NDA+NATURA2000_ssp370.tif",overwrite = TRUE)
+
+```
+
+
+### 6.4.1 Calculate forest share of PAs
+`
+```{r}
+
+forest <- ifel(ssp370_A_r[[1]] %in% c(19:24),1,0)
+
+```
+
+
+
+
+```{r}
+
+forest_3035 <- project(forest,"epsg:3035",method = "near")
+
+```
+
+
+
+```{r}
+
+forest_inPA <- ifel(PA_nourb == 0,0,forest_3035)
+
+```
+
+
+```{r}
+
+(PA_nourb_ext <- expanse(PA_nourb,   unit = "km",byValue= TRUE)) # 123443.0
+(forest_inPA_ext <- expanse(forest_inPA,   unit = "km",byValue= TRUE)) # 66430.89km2 
+
+
+```
+
+
+

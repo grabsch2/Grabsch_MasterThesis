@@ -1,0 +1,430 @@
+---
+title: "Future climate and land-use creation"
+output: html_notebook
+---
+
+
+
+# 1 Preparation
+
+## 1.1 Packages and paths
+
+```{r}
+
+library(tidyterra)
+library(terra)
+library(tools)
+
+```
+
+
+```{r}
+
+future_clim_dir <- "data/env/biophys/future/raw"
+all_future_clim <- list.files(future_clim_dir,pattern = "\\.tif",full.names= TRUE, recursive = TRUE) 
+
+
+
+```
+
+
+## 1.2 Load data
+
+
+```{r}
+
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif")# template for resolution and extent for final layers
+pu_cr_poly_4326 <- vect("data/germ_adm/eea_AdminBoundaries/PlanningUnit_poly_1km_epsg4326_CraftyBased.shp")
+
+```
+
+
+
+
+
+# 2 CHELSA data preprocessing
+
+
+```{r}
+
+pu_4326_buf <- buffer(pu_cr_poly_4326, width = 0.5)
+
+```
+
+
+
+
+```{r}
+
+
+processed_out_dir <- "data/env/biophys/future/processed" # set output directory for processed rasters
+
+done_files <- list.files(processed_out_dir,pattern = "\\.tif",full.names= FALSE) 
+
+done_files <- file_path_sans_ext(done_files)
+
+done_files <- sub("_processed","",done_files)
+
+
+for (file_path in all_future_clim) {
+  
+  
+  name <- file_path_sans_ext(basename(file_path))
+  
+  if (name %in% done_files) {
+    next
+  }
+  
+  
+  r <- rast(file_path)
+  
+  r_processed <- r %>% 
+  crop(pu_4326_buf) %>% 
+  project(pu, method = "bilinear") %>%
+  mask(pu) 
+  
+  writeRaster( r_processed, file.path(processed_out_dir,paste0(name,"_processed.tif")),overwrite=TRUE)
+
+  
+}
+
+```
+
+
+
+
+# 3 Creation of Breeding period climate predictors
+
+```{r}
+
+future_clim_processed_dir <- "data/env/biophys/future/processed"
+all_future_clim_processed <- list.files(future_clim_processed_dir,pattern = "\\.tif",full.names= TRUE) 
+
+
+```
+
+
+## 3.1 Mean breeding period temperature
+
+
+```{r}
+
+
+clim_models <- c('gfdl-esm4_r1i1p1f1_w5e5', 'ukesm1-0-ll_r1i1p1f1_w5e5', 'mpi-esm1-2-hr_r1i1p1f1_w5e5')
+ssps <- c('ssp126', 'ssp370')
+time_periods <- c('2041-2070','2071-2100')
+months <- c("05","06","07")
+
+processed_out_dir <- "data/env/biophys/future/processed"
+breeding_temp_out_dir <- "data/env/biophys/future/processed/tas_mean_567" # set output directory for processed rasters
+
+for(tp in time_periods) {
+  for(ssp in ssps) {
+    for(mod in clim_models) {
+      
+      list_month_r <- list()
+      
+      for (m in months)
+      {
+      clim_name <- paste0("CHELSA_", mod, "_", ssp, "_tas_", m, "_",tp, "_V.2.1_processed")
+      filepath <- file.path(processed_out_dir, paste0(clim_name,".tif")) 
+      r <- rast(filepath)
+      list_month_r[[m]] <- r
+      
+      
+      }
+      
+      stacked_r <- rast(list_month_r)
+      mean_r <- mean(stacked_r,na.rm = TRUE)
+      mean_r_cels <- mean_r - 273.15
+      output_files <- file.path(breeding_temp_out_dir , paste0("CHELSA_", mod, "_", ssp, "_tas_",tp, "_bp_mean",".tif")) 
+      writeRaster(mean_r_cels , output_files, overwrite = TRUE)
+    }
+  }
+  
+
+}
+      
+
+
+```
+
+
+
+
+## 3.2 Cumulative breeding period preciptation
+
+
+```{r}
+
+
+clim_models <- c('gfdl-esm4_r1i1p1f1_w5e5', 'ukesm1-0-ll_r1i1p1f1_w5e5', 'mpi-esm1-2-hr_r1i1p1f1_w5e5')
+ssps <- c('ssp126', 'ssp370')
+time_periods <- c('2041-2070','2071-2100')
+months <- c("05","06","07")
+
+processed_out_dir <- "data/env/biophys/future/processed"
+breeding_pr_out_dir <- "data/env/biophys/future/processed/pr_sum_567" # set output directory for processed rasters
+
+for(tp in time_periods) {
+  for(ssp in ssps) {
+    for(mod in clim_models) {
+      
+      list_month_r <- list()
+      
+      for (m in months)
+      {
+      clim_name <- paste0("CHELSA_", mod, "_", ssp, "_pr_", m, "_",tp, "_V.2.1_processed")
+      filepath <- file.path(processed_out_dir, paste0(clim_name,".tif")) 
+      r <- rast(filepath)
+      list_month_r[[m]] <- r
+      
+      
+      }
+      
+      stacked_r <- rast(list_month_r)
+      sum_r <- sum(stacked_r,na.rm = TRUE)
+      output_files <- file.path(breeding_pr_out_dir  , paste0("CHELSA_", mod, "_", ssp, "_pr_",tp, "_bp_sum",".tif")) 
+      writeRaster(sum_r , output_files, overwrite = TRUE)
+    }
+  }
+  
+
+}
+      
+```
+
+
+
+
+
+# 4 CRAFTY land-use preprocessing
+
+```{r}
+
+ssp126_A_r <- rast("data/env/landuse/raw/ssp1a26_RunA_comp_25-04-07_AFTCodes_base2019-yr2100.nc")
+
+ssp370_A_r <- rast("data/env/landuse/raw/ssp370_RunA_comp_25-04-07_AFTCodes_base2019-yr2100.nc")
+
+```
+
+
+## 4.1 Pooling
+
+```{r}
+
+pooling <- matrix(c(
+  1, 1,
+  2, 1,
+  3, 1,
+  4, 1,
+  5, 1,
+  6, 1,
+  7, 2,
+  8, 2,
+  9, 2,
+  10, 2,
+  11, 2,
+  12, 2,
+  13, 2,
+  14, 2,
+  15, 3,
+  16, 4,
+  17, 4,
+  18, 2,
+  19, 5,
+  20, 5,
+  21, 6,
+  22, 6,
+  23, 6,
+  24, 7,
+  25, 1,
+  26, 5,
+  27, 3,
+  28, 2,
+  29, 8,
+  30, 9,
+  31, 10,
+  32, 11
+  
+  
+  
+), ncol = 2, byrow = TRUE)
+
+
+ssp126_lu_r_p_11cl <- classify(ssp126_A_r, pooling, others = NA)
+ssp370_lu_r_p_11cl <- classify(ssp370_A_r, pooling, others = NA)
+
+
+
+```
+
+
+## 4.2 Reprojection
+
+```{r}
+
+ssp126_lu_r_p_11cl_pu <- project(ssp126_lu_r_p_11cl,crs(pu),method = "near")
+rm(ssp126_lu_r_p_11cl)
+ssp370_lu_r_p_11cl_pu <- project(ssp370_lu_r_p_11cl,crs(pu),method = "near")
+rm(ssp370_lu_r_p_11cl)
+
+```
+
+
+```{r}
+
+
+names(ssp126_lu_r_p_11cl_pu) <- paste0("landuse_",2019:2100)
+names(ssp370_lu_r_p_11cl_pu) <- paste0("landuse_",2019:2100)
+
+  
+```
+
+
+```{r}
+
+#writeRaster(ssp126_lu_r_p_11cl_pu,file = "data/env/landuse/processed/crafty_ssp126A_11cl_pu.tif",overwrite = TRUE)
+#writeRaster(ssp370_lu_r_p_11cl_pu,file = "data/env/landuse/processed/crafty_ssp370A_11cl_pu.tif", overwrite= TRUE)
+
+```
+
+
+
+# 5 Future environmental layer stack
+
+
+
+```{r}
+
+clim_models <- c('gfdl-esm4_r1i1p1f1_w5e5', 'ukesm1-0-ll_r1i1p1f1_w5e5', 'mpi-esm1-2-hr_r1i1p1f1_w5e5')
+ssps <- c('ssp126', 'ssp370')
+time_periods <- c('2041-2070','2071-2100')
+
+
+landuse_files <- list.files("data/env/landuse/processed",pattern = "\\.tif",full.names= FALSE) 
+all_future_clim_processed <- list.files("data/env/biophys/future/processed",pattern = "\\.tif",full.names= TRUE, recursive = TRUE)
+
+
+lu_dir <- "data/env/landuse/processed" # directoryto the pooled landuse data
+
+breeding_pr_out_dir <- "data/env/biophys/future/processed/pr_sum_567" # directory for processed breeding period precipitation rasters
+breeding_temp_out_dir <- "data/env/biophys/future/processed/tas_mean_567" # sdirectory for processed breeding period temperature rasters
+
+processed_out_dir <- "data/env/biophys/future/processed" # set output directory for processed climate rasters~
+
+
+
+env_fut_outdir <- "data/env/final/future"
+
+
+
+for(tp in time_periods) {
+  
+  if(tp == '2041-2070') {
+    year_range <- paste0("landuse_",2041:2070)
+    
+  } else if (tp == '2071-2100') {
+    year_range <- paste0("landuse_",2071:2100)
+  }
+    
+  for(ssp in ssps) {
+    
+    landuse_name <- paste0("crafty_",ssp,"A_11cl_pu")
+    lu_filepath <- file.path(lu_dir, paste0(landuse_name,".tif")) 
+    lu_r <- rast(lu_filepath)
+    lu_r <- lu_r[[year_range]]
+    
+    for(mod in clim_models) {
+      
+    bp_pr_sum <-  file.path(breeding_pr_out_dir  , paste0("CHELSA_", mod, "_", ssp, "_pr_",tp, "_bp_sum",".tif")) 
+    bp_temp_mean <- file.path(breeding_temp_out_dir , paste0("CHELSA_", mod, "_", ssp, "_tas_",tp, "_bp_mean",".tif")) 
+    bio04 <- file.path(processed_out_dir,paste0("CHELSA_",mod,"_",ssp,"_bio04_",tp,"_V.2.1_processed.tif") %>%
+                        gsub("_r1i1p1f1_w5e5","",.))
+    bio15 <- file.path(processed_out_dir,paste0("CHELSA_",mod,"_",ssp,"_bio15_",tp,"_V.2.1_processed.tif") %>%
+                        gsub("_r1i1p1f1_w5e5","",.))
+     
+    
+    bp_pr_sum_r <- rast(bp_pr_sum)                 
+    bp_temp_mean_r <- rast(bp_temp_mean)
+    bio04_r <- rast(bio04)
+    bio15_r <- rast(bio15)
+    
+    clim_stack <- c( bp_pr_sum_r,bp_temp_mean_r,bio4_r,bio15_r)
+    names(clim_stack) <- c("bp_prec_sum","bp_tas_mean","bio04","bio15")
+    
+    env <- c(clim_stack,lu_r)
+    
+    output_files <- file.path(env_fut_outdir , paste0("env_", mod, "_", ssp, "_",tp,".tif")) 
+    writeRaster(env , output_files, overwrite = TRUE)
+    
+    }
+  }
+}
+
+
+                      
+                      
+```
+
+
+
+
+```{r}
+
+env_fut_outdir <- "data/env/final/future"
+(all_fut_env <- list.files(env_fut_outdir , pattern = "\\.tif", full.names = TRUE))
+  
+```
+
+# Climate projection plotting against baseline (exploratory)
+
+```{r}
+
+
+clim_models <- c('gfdl-esm4_r1i1p1f1_w5e5', 'ukesm1-0-ll_r1i1p1f1_w5e5', 'mpi-esm1-2-hr_r1i1p1f1_w5e5')
+ssps <- c('ssp126', 'ssp370')
+time_periods <- c('2041-2070','2071-2100')
+variables <- c("bp_prec_sum","bp_tas_mean","bio04","bio15")
+
+current <- rast( "data/env/final/predictor_r_stack_15var_pu_19812010.tif"
+)
+
+
+env_fut_outdir <- "data/env/final/future"
+
+for(tp in time_periods) {
+    
+  for(ssp in ssps) {
+    
+    for (var in variables) {
+      
+      tp_ssp_var_stack <- c(current[[var]])
+    
+     for(mod in clim_models) {
+    
+       
+ file <- file.path(env_fut_outdir , paste0("env_", mod, "_", ssp, "_",tp,".tif")) 
+ 
+ r <- rast(file)
+  
+ tp_ssp_var_stack <- c(tp_ssp_var_stack,r[[var]])
+
+
+     }
+      
+       names(tp_ssp_var_stack) <- c("current",clim_models)
+     par(mfrow = c(2, 2),oma = c(0, 0, 2, 0))     
+      plot(tp_ssp_var_stack, main = names(tp_ssp_var_stack))
+      mtext(paste0(var, "_", ssp, "_",tp),
+            outer = TRUE)
+      
+  }
+}
+
+}
+
+```
+
+
+

@@ -1,0 +1,258 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+# 1 Preparation
+
+## 1.1 Load packages
+
+```{r}
+# Packkages
+library(tidyverse)
+library(mgcv)
+library(gbm)
+library(dismo)
+library(maxnet)
+library(randomForest)
+library(ggeffects)
+library(insight)
+
+```
+
+
+
+
+
+## 1.2 Load data
+
+```{r}
+
+load("models/final/models_glmgammaxentrfbrt_final.Rdata",verbose = TRUE)
+
+```
+
+
+
+```{r}
+load("models/final/models_glmgammaxentrfbrt_final_ClimOnly.Rdata",verbose = TRUE)
+```
+
+
+# 2 ClimLu
+
+## 2.1 Land-use class level predictions
+
+The development of the response curve plotting code was supported by Claude (Anthropic).
+
+```{r}
+
+# Largely claude based code
+env_grid <- function(dat, vars = c("bio04","bio15","bp_prec_sum","bp_tas_mean")) {
+  clim_means <- lapply(dat[vars], mean, na.rm = TRUE) # keep climatic variables at their mean
+  data.frame(clim_means, landuse = factor(levels(dat$landuse), levels = levels(dat$landuse)))
+}
+
+# RFs agrid_data BRT are lists of three replicate models
+pred_rf1 <- function(m, grid_data) predict(m, grid_data, type = "prob")[, 2] # predict retruns fraction of trees per lu-class
+pred_brt1 <- function(m, grid_data) predict(m, grid_data, n.trees = m$gbm.call$best.trees, type = "response") # based on the
+
+# Summarise over the 3 replicates -> mean because it represents the prediction of the ensemble; min, max per  as uncertainty measures
+summ_reps <- function(reps, grid_data, fun, model) {
+  mat <- sapply(reps, fun, grid_data = grid_data)               # rows = lagrid_datause levels, cols = replicates
+  data.frame(x = grid_data$landuse, predicted = rowMeans(mat),
+             conf.low = apply(mat, 1, min), conf.high = apply(mat, 1, max),
+             model = model)
+}
+
+
+plots_lu <- list()
+
+
+for (sp in names(all_gams)) {
+
+  glm_m <- all_glms[[sp]]; gam_m <- all_gams[[sp]]
+  mx_m  <- all_maxents[[sp]]
+  rf_l  <- all_rf[[sp]];   brt_l <- all_brt[[sp]]
+
+  grid <- env_grid(get_data(glm_m))
+
+  p_glm <- as.data.frame(ggpredict(glm_m, terms = "landuse")) %>% mutate(model = "GLM")
+  p_gam <- as.data.frame(ggpredict(gam_m, terms = "landuse")) %>% mutate(model = "GAM")
+
+  
+  p_mx <- data.frame(x = grid$landuse, model = "Maxent",
+                     predicted = as.numeric(predict(mx_m, grid, type = "cloglog")))
+
+  p_rf  <- summ_reps(rf_l,  grid, pred_rf1,  "RF")
+  p_brt <- summ_reps(brt_l, grid, pred_brt1, "BRT")
+
+  p_all <- bind_rows(p_glm, p_gam, p_mx, p_rf, p_brt) %>%
+    mutate(x = factor(x, levels = levels(grid$landuse)))
+
+  plots_lu[[sp]] <- ggplot(p_all, aes(x = x, y = predicted, colour = model)) +
+    geom_point(position = position_dodge(width = 0.7)) +
+    geom_linerange(aes(ymin = conf.low, ymax = conf.high),
+                   position = position_dodge(width = 0.7), na.rm = TRUE) +
+    labs(x = "Land-use class", y = "Predicted suitability",
+         title = paste(gsub("_", " ", sp), "– land-use effect")) +
+    theme_minimal()
+
+ 
+
+  ggsave(file.path("output/final/landuse_effects", paste0(sp, "_landuse.png")),
+         plots_lu[[sp]], width = 10, height = 5, dpi = 300)
+}
+
+```
+
+
+## 2.2 Climatic variables response curves
+
+```{r}
+
+
+vars <- c("bio04", "bio15", "bp_prec_sum", "bp_tas_mean")
+
+
+pred_glm1 <- function(m, nd) as.numeric(predict(m, nd, type = "response"))
+pred_gam1 <- function(m, nd) as.numeric(predict(m, nd, type = "response"))
+pred_mx1  <- function(m, nd) as.numeric(predict(m, nd, type = "cloglog"))
+pred_rf1  <- function(m, nd) {
+  if (m$type == "classification") predict(m, nd, type = "prob")[, 2] else as.numeric(predict(m, nd))
+}
+pred_brt1 <- function(m, nd) predict(m, nd, n.trees = m$gbm.call$best.trees, type = "response")
+
+# create a grid per lu-class each bioclim with 100 values between its min and max
+make_grid_var <- function(dat, v, n = 100) {
+  lev <- levels(dat$landuse)
+  g <- expand.grid(val = seq(min(dat[[v]], na.rm = TRUE), max(dat[[v]], na.rm = TRUE), # between min and max per bioclim, 100 values
+                             length.out = n),
+                   landuse = factor(lev, levels = lev))
+  for (o in setdiff(vars, v)) g[[o]] <- mean(dat[[o]], na.rm = TRUE)
+  g[[v]] <- g$val
+  g
+}
+
+avg_lu <- function(pred, g) {
+  data.frame(val = g$val, pred = pred) %>%
+    group_by(val) %>%
+    summarise(predicted = mean(pred), .groups = "drop") %>%
+    pull(predicted)
+}
+
+# m_list = ALWAYS a list of models: list(model) for single models, the replicate list for RF/BRT
+resp_curve <- function(m_list, g, fun, model) {
+  vals <- sort(unique(g$val))
+  mat  <- sapply(m_list, function(mm) avg_lu(fun(mm, g), g))
+  mat  <- matrix(mat, nrow = length(vals))        # rows = values, cols = replicates
+  data.frame(val = vals,
+             predicted = rowMeans(mat),
+             conf.low  = if (ncol(mat) > 1) apply(mat, 1, min) else NA_real_,
+             conf.high = if (ncol(mat) > 1) apply(mat, 1, max) else NA_real_,
+             model = model)
+}
+
+plots_resp <- list()
+dir.create("output/final/response_curves", recursive = TRUE, showWarnings = FALSE)
+
+for (sp in names(all_gams)) {
+
+  glm_m <- all_glms[[sp]]; gam_m <- all_gams[[sp]]; mx_m <- all_maxents[[sp]]
+  rf_l  <- all_rf[[sp]];   brt_l <- all_brt[[sp]]
+
+  dat <- get_data(glm_m)
+
+  res <- lapply(vars, function(v) {
+    g <- make_grid_var(dat, v)
+    bind_rows(
+      resp_curve(list(glm_m), g, pred_glm1, "GLM"),
+      resp_curve(list(gam_m), g, pred_gam1, "GAM"),
+      resp_curve(list(mx_m),  g, pred_mx1,  "Maxent"),
+      resp_curve(rf_l,        g, pred_rf1,  "RF"),
+      resp_curve(brt_l,       g, pred_brt1, "BRT")
+    ) %>% mutate(var = v)
+  }) %>% bind_rows()
+
+  plots_resp[[sp]] <- ggplot(res, aes(x = val, y = predicted, colour = model, fill = model)) +
+    geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.15, colour = NA, na.rm = TRUE) +
+    geom_line() +
+    facet_wrap(~ var, scales = "free_x") +
+    labs(x = NULL, y = "Predicted suitability (mean over land-use classes)",
+         title = gsub("_", " ", sp)) +
+    theme_minimal()
+
+  ggsave(file.path("output/final/response_curves", paste0(sp, "_response.png")),
+         plots_resp[[sp]], width = 10, height = 7, dpi = 300)
+}
+
+```
+
+
+# 3 ClimOnly model Climatic variables response curves
+
+```{r}
+
+
+pred_glm1 <- function(m, nd) as.numeric(predict(m, nd, type = "response"))
+pred_gam1 <- function(m, nd) as.numeric(predict(m, nd, type = "response"))
+pred_mx1  <- function(m, nd) as.numeric(predict(m, nd, type = "cloglog"))
+pred_rf1  <- function(m, nd) {
+  if (m$type == "classification") predict(m, nd, type = "prob")[, 2] else as.numeric(predict(m, nd))
+}
+pred_brt1 <- function(m, nd) predict(m, nd, n.trees = m$gbm.call$best.trees, type = "response")
+
+# --- grid: variable v over its range, the other three at their mean ---
+make_grid_clim <- function(dat, v, n = 100) {
+  g <- as.data.frame(lapply(setNames(vars, vars),
+                            function(o) rep(mean(dat[[o]], na.rm = TRUE), n)))
+  g[[v]] <- seq(min(dat[[v]], na.rm = TRUE), max(dat[[v]], na.rm = TRUE), length.out = n)
+  g
+}
+
+# --- curve of one algorithm (list of models; replicates give min-max) ---
+resp_curve_clim <- function(m_list, g, v, fun, model) {
+  mat <- matrix(sapply(m_list, function(mm) fun(mm, g)), nrow = nrow(g))
+  data.frame(val = g[[v]],
+             predicted = rowMeans(mat),
+             conf.low  = if (ncol(mat) > 1) apply(mat, 1, min) else NA_real_,
+             conf.high = if (ncol(mat) > 1) apply(mat, 1, max) else NA_real_,
+             model = model)
+}
+
+plots_resp_clim <- list()
+dir.create("output/final/response_curves/climOnly", recursive = TRUE, showWarnings = FALSE)
+
+for (sp in names(all_gams_clim)) {
+
+  glm_m <- all_glms_clim[[sp]];    gam_m <- all_gams_clim[[sp]]
+  mx_m  <- all_maxents_clim[[sp]]
+  rf_l  <- all_rf_clim[[sp]];      brt_l <- all_brt_clim[[sp]]
+
+  # ranges and means from the climLu GLM, so the grids are identical to the earlier figures
+  dat <- get_data(all_glms[[sp]])
+
+  res <- lapply(vars, function(v) {
+    g <- make_grid_clim(dat, v)
+    bind_rows(
+      resp_curve_clim(list(glm_m), g, v, pred_glm1, "GLM"),
+      resp_curve_clim(list(gam_m), g, v, pred_gam1, "GAM"),
+      resp_curve_clim(list(mx_m),  g, v, pred_mx1,  "Maxent"),
+      resp_curve_clim(rf_l,        g, v, pred_rf1,  "RF"),
+      resp_curve_clim(brt_l,       g, v, pred_brt1, "BRT")
+    ) %>% mutate(var = v)
+  }) %>% bind_rows()
+
+  plots_resp_clim[[sp]] <- ggplot(res, aes(x = val, y = predicted, colour = model, fill = model)) +
+    geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.15, colour = NA, na.rm = TRUE) +
+    geom_line() +
+    facet_wrap(~ var, scales = "free_x") +
+    labs(x = NULL, y = "Predicted suitability (climate-only models)",
+         title = gsub("_", " ", sp)) +
+    theme_minimal()
+
+  ggsave(file.path("output/final/response_curves/climOnly", paste0(sp, "_response_clim.png")),
+         plots_resp_clim[[sp]], width = 10, height = 7, dpi = 300)
+}
+
+```

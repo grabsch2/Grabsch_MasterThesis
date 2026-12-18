@@ -1,0 +1,461 @@
+
+# 1 Preparation
+
+
+## 1.1 Packages
+
+
+
+```{r}
+
+library(prioritizr)
+library(terra)
+library(gurobi)
+library(tidyverse)
+
+```
+
+
+
+
+## 1.2 Input data
+
+### 1.2.1 Planning unit (and costs)
+
+Equal costs of 1 unit per cell
+
+```{r}
+
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif") # template for recreating the rasters after processing as dataframes
+
+
+```
+
+
+
+### 1.2.2 Locked out (will be excluded)
+
+#### 1.2.2.1 Inside scenario
+
+```{r}
+
+locked_out_126_ins <- rast("data/PrioInput/lockedout_problemI_pu_cr_based_3035_correctedthresh_ssp126_InsideScenario.tif") #
+locked_out_370_ins <- rast("data/PrioInput/lockedout_problemI_pu_cr_based_3035_correctedthresh_ssp370_InsideScenario.tif") #
+
+
+```
+
+
+#### 1.2.2.2 Beyond scenario
+
+```{r}
+
+locked_out_126_beyondscen <- rast("data/PrioInput/locked_out_pu_cr_based_3035_correctedthresh_ssp126_beyond.tif")
+locked_out_370_beyondscen <- rast("data/PrioInput/locked_out_pu_cr_based_3035_correctedthresh_ssp370_beyond.tif")
+
+
+```
+
+
+
+### 1.2.3 Locked in
+
+Carbon rich ecosystems (Existing strictly protected areas, old-growth forests and peatlands) and existing strict protection areas locked in both priorisation scenarios, if they are outside of urban areas.
+
+```{r}
+
+locked_in_126 <- rast("data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb126.tif")
+locked_in_370 <- rast("data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb370.tif")
+
+```
+
+
+### 1.2.4 AUC weights
+
+```{r}
+
+load("results/final/validation_results/mean_ensemble_validation_aucnorm_final.Rdata",verbose = TRUE)
+
+species_names <- sort(all_ensemble_auc$species)
+
+```
+
+
+### 1.2.5 Biodiversity Features (normalized SDM projections) + AUC weights
+
+
+#### Baseline
+
+```{r}
+
+curr_preds_r_norm_outdir <- "results/final/curr_preds/sp_raster/pu_template/normalized"
+
+fut_preds_ssptpmean_raster_norm_outdir <- "results/final/fut_preds/ssp_tp_mean_fut_preds/sp_raster/normalized"
+all_fut_r <- list.files(fut_preds_ssptpmean_raster_norm_outdir,pattern = "\\.tif$",full.names = TRUE)
+
+
+
+curr_files <- file.path(curr_preds_r_norm_outdir, paste0(species_names,"_current_norm_preds.tif"))
+
+
+```
+
+
+#### SSP1-2.6 projections
+
+```{r}
+
+ssp126_fut1_files <- file.path(fut_preds_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp126_2041-2070_norm_preds.tif"))
+ssp126_fut2_files <- file.path(fut_preds_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp126_2071-2100_norm_preds.tif"))
+
+ssp126_priofiles <- c(curr_files,ssp126_fut1_files,ssp126_fut2_files)
+
+```
+
+
+```{r}
+
+ssp126_spp <- terra::rast(ssp126_priofiles)
+names(ssp126_spp) <- c(species_names,
+                       paste0(species_names, "_SSP126_Fut1"),
+                       paste0(species_names, "_SSP126_Fut2"))
+
+```
+
+
+
+#### SSP3-7.0 projections
+
+```{r}
+
+ssp370_fut1_files <- file.path(fut_preds_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp370_2041-2070_norm_preds.tif"))
+ssp370_fut2_files <- file.path(fut_preds_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp370_2071-2100_norm_preds.tif"))
+
+ssp370_priofiles <- c(curr_files,ssp370_fut1_files,ssp370_fut2_files)
+
+```
+
+
+```{r}
+
+ssp370_spp <- terra::rast(ssp370_priofiles)
+names(ssp370_spp) <- c(species_names,
+                       paste0(species_names, "_SSP370_Fut1"),
+                       paste0(species_names, "_SSP370_Fut2"))
+
+```
+
+
+
+## Budget
+
+
+```{r}
+
+#define area budget (unit: grid cells)
+
+budget.area <- round(0.1 * length(cells(pu)))
+
+budget.area
+
+```
+
+
+
+
+###  1.2.6 Target
+
+```{r}
+
+
+# Relative target of 50% of normalized suitabiltie, assuming that suitabiilities represent population abundances normalized suitabiltiies represent relative abundances.
+#targets <- c(rep(0.5, 60)) # r
+targets <- rep(0.5,60) #rep(sp_targets, 3)
+#targets <- rep(c(0.25,0.5,0.5,0.25,0.25,0.25,0.75,0.25,0.25,0.75,0.25,0.5,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.75),3)
+
+```
+
+
+### 1.2.7 Weight definition
+
+
+
+
+```{r}
+
+# inverted order from Rd list status 
+vuln_weights <- c(1,3,3,2,1,1,4,1,1,4,
+                1,3,1,1,2,1,1,1,2,4)
+
+
+
+auc_weights <- all_ensemble_auc$AUC_norm
+
+
+period_weights <- c(current = 5, near = 3, far = 1)
+#vuln_factor <- round(sp_targets / 0.25)   # length 20
+
+# 
+weights <- c(auc_weights * vuln_weights * period_weights["current"],   # current
+             auc_weights * vuln_weights * period_weights["near"],       # near future
+             auc_weights * vuln_weights * period_weights["far"]
+             )# far future
+
+
+
+```
+
+
+
+# 2 Inside scenario 
+
+## 2.1 Formulation
+
+### SSP1-2.6 
+
+```{r}
+
+p_I_126 <- problem(pu, ssp126_spp) %>% 
+  add_min_shortfall_objective(budget = budget.area) %>% 
+  add_feature_weights(weights) %>%     
+  add_locked_out_constraints(locked_out_126_ins) %>% # l only possible because urban is static in CRAFTY
+  add_locked_in_constraints(locked_in_126) %>%
+  add_relative_targets(targets) %>%
+  add_gurobi_solver()  # gap = 0.1 if its okt o stay within 10% of optimality
+ 
+
+
+```
+
+
+
+
+### SSP3-7.0 
+
+```{r}
+
+p_I_370 <- problem(pu, ssp370_spp) %>% 
+  add_min_shortfall_objective(budget = budget.area) %>%
+  add_feature_weights(weights) %>%     
+  add_locked_out_constraints(locked_out_370_ins) %>% # l only possible because urban is static in CRAFTY
+  add_locked_in_constraints(locked_in_370) %>%
+  add_relative_targets(targets) %>%
+  add_gurobi_solver() 
+  
+
+
+```
+
+
+
+## 2.2 Solving
+
+### SSP1-2.6
+
+```{r}
+
+p_I_126_s <- solve(p_I_126)
+
+```
+
+
+
+
+### SSP3-7.0
+
+
+```{r}
+
+p_I_370_s <- solve(p_I_370)
+
+```
+
+
+## 2.3 Plot solution
+
+### SSP1-2.6
+
+```{r}
+
+plot(p_I_126_s, col = viridisLite::mako(2, direction = -1), legend = FALSE, axes = FALSE)
+legend("bottomright", legend = c("0", "1"), fill = viridisLite::mako(2, direction = -1))
+
+```
+
+
+### SSP3-7.0 
+
+```{r}
+
+plot(p_I_370_s, col = viridisLite::mako(2, direction = -1), legend = FALSE, axes = FALSE)
+legend("bottomright", legend = c("0", "1"), fill = viridisLite::mako(2, direction = -1))
+
+```
+
+## 2.4 Assess solution quantitatively
+
+### SSP1-2.6
+
+```{r}
+
+eval_tcov_p_I_126 <- eval_target_coverage_summary(p_I_126, p_I_126_s)
+
+```
+
+
+
+
+### SSP3-7.0 
+
+```{r}
+
+eval_tcov_p_I_370 <- eval_target_coverage_summary(p_I_370, p_I_370_s)
+
+```
+
+
+
+# 3 Beyond 
+
+## 3.1 Formulation
+
+### SSP1-2.6
+
+```{r}
+
+p_II_126 <- problem(pu, ssp126_spp) %>% 
+  add_min_shortfall_objective(budget = budget.area) %>%
+  add_feature_weights(weights) %>%     
+  add_locked_out_constraints(locked_out_126_beyondscen) %>% # l only possible because urban is static in CRAFTY
+  add_locked_in_constraints(locked_in_126) %>%
+  add_relative_targets(targets) %>%
+  add_gurobi_solver() # gap = 0.1 if its okt o stay within 10% of optimality
+  
+
+
+```
+
+
+### SSP3-7.0 
+
+```{r}
+
+p_II_370 <- problem(pu, ssp370_spp) %>% 
+  add_min_shortfall_objective(budget = budget.area) %>%
+  add_feature_weights(weights) %>%     
+  add_locked_out_constraints(locked_out_370_beyondscen) %>% # l only possible because urban is static in CRAFTY
+  add_locked_in_constraints(locked_in_370) %>%
+  add_relative_targets(targets) %>%
+  add_gurobi_solver()  # gap = 0.1 if its okt o stay within 10% of optimality
+ 
+
+
+```
+
+
+## 3.2 Solving
+
+### SSP1-2.6
+
+```{r}
+
+p_II_126_s <- solve(p_II_126)
+
+```
+
+
+### SSP3-7.0 
+
+```{r}
+
+p_II_370_s <- solve(p_II_370)
+
+```
+
+```{r}
+p_II_370_s
+```
+
+
+## 3.3 Plot solution
+
+### SSP1-2.6
+
+```{r}
+
+plot(p_II_126_s, col = viridisLite::mako(2, direction = -1), legend = FALSE, axes = FALSE)
+legend("bottomright", legend = c("0", "1"), fill = viridisLite::mako(2, direction = -1))
+
+```
+
+
+### SSP3-7.0
+
+
+```{r}
+
+plot(p_II_370_s)
+
+plot(p_II_370_s, col = viridisLite::mako(2, direction = -1), legend = FALSE, axes = FALSE)
+legend("bottomright", legend = c("0", "1"), fill = viridisLite::mako(2, direction = -1))
+
+```
+
+
+
+## 3.4 Assess solution quantitatively
+
+### SSP1-2.6
+
+```{r}
+
+eval_tcov_p_II_126 <- eval_target_coverage_summary(p_II_126, p_II_126_s)
+
+```
+
+
+### SSP3-7.0
+
+```{r}
+
+eval_tcov_p_II_370_s <- eval_target_coverage_summary(p_II_370, p_II_370_s)
+
+```
+
+
+# 4 Save all outputs
+
+I - Inside
+II - Beyond
+
+```{r}
+
+save(eval_tcov_p_I_126,file = 'output/final/PriorisationSolutions/main/problemI_ssp126_solution_evaluation.Rdata')
+save(eval_tcov_p_I_370,file = 'output/final/PriorisationSolutions/main/problemI_ssp370_solution_evaluation.Rdata')
+save(eval_tcov_p_II_126,file =  'output/final/PriorisationSolutions/main/problemII_ssp126_solution_evaluation.Rdata')
+save(eval_tcov_p_II_370_s,file = 'output/final/PriorisationSolutions/main/problemII_ssp370_solution_evaluation.Rdata')
+
+```
+
+
+```{r}
+
+prio_main_raster_path <- 'output/final/PriorisationSolutions/main/raster'
+  dir.create('output/final/PriorisationSolutions/main/raster')
+  
+```
+
+
+
+```{r}
+
+
+writeRaster(p_I_126_s,filename = file.path(prio_main_raster_path,"problemI_ssp126_solution.tif"),overwrite = TRUE)
+writeRaster(p_I_370_s,filename = file.path(prio_main_raster_path,"problemI_ssp370_solution.tif"),overwrite = TRUE)
+writeRaster(p_II_126_s,filename = file.path(prio_main_raster_path,"problemII_ssp126_solution.tif"),overwrite = TRUE)
+writeRaster(p_II_370_s,filename = file.path(prio_main_raster_path,"problemII_ssp370_solution.tif"),overwrite = TRUE)
+
+```
+
+
+

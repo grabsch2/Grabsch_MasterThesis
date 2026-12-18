@@ -1,0 +1,21 @@
+"","Trivialname","WissenschaftlicherName","Prio","Habitat","TrophyLevel","TrophyNiche","Lifestyle","Index_1","AllBirdIndex","Reviere","GBIFocc","genus_epitheton","DDA_RedListCat"
+"1","Eisvogel","Alcedo atthis",1,"Riverine","Carnivore","AquaticPredator","Insessorial","0","AllBirdIndex",NA,NA,"Alcedo_atthis",0
+"2","Rohrdommel","Botaurus stellaris",1,"Wetland","Carnivore","AquaticPredator","Terrestrial","0","0",NA,1100,"Botaurus_stellaris",3
+"3","Trauerseeschwalbe","Chlidonias niger",NA,"Wetland",NA,NA,NA,NA,NA,NA,NA,"Chlidonias_niger",3
+"4","Weissstorch","Ciconia ciconia",1,"Grassland","Carnivore","Omnivore","Terrestrial","FarmlandBirdIndex","AllBirdIndex",NA,NA,"Ciconia_ciconia",2
+"5","Schwarzstorch","Ciconia nigra",NA,"Woodland","Carnivore","AquaticPredator","Terrestrial","0","0",NA,700,"Ciconia_nigra",0
+"6","Rohrweihe","Circus aeruginosus",1,"Wetland","Carnivore","Vertivore","Aerial","0","AllBirdIndex",NA,10000,"Circus_aeruginosus",0
+"7","Wiesenweihe","Circus pygargus",NA,"Grassland","Carnivore","Vertivore","Aerial","0",NA,NA,NA,"Circus_pygargus",4
+"8","Mittelspecht","Dendrocoptes medius",NA,"Woodland","Carnivore","Invertivore","Insessorial",NA,NA,NA,NA,"Dendrocoptes_medius",0
+"9","Schwarzspecht","Dryocopus martius",1,"Forest","Carnivore","Invertivore","Insessorial","ForestBirdIndex","AllBirdIndex",NA,60000,"Dryocopus_martius",0
+"10","Ortolan","Emberiza hortulana",1,"Shrubland","Omnivore","Omnivore","Generalist","FarmlandBirdIndex","AllBirdIndex",NA,16000,"Emberiza_hortulana",4
+"11","Wanderfalke","Falco peregrinus",1,"Grassland","Carnivore","Vertivore","Aerial","0","0",NA,1200,"Falco_peregrinus",0
+"12","Halsbandschnaepper","Ficedula  albicollis",1,"Woodland","Carnivore","Invertivore","Insessorial","ForestBirdIndex","AllBirdIndex",NA,NA,"Ficedula_albicollis",3
+"13","Kranich","Grus grus",1,"Wetland","Herbivore","Omnivore","Terrestrial","0","AllBirdIndex",NA,8000,"Grus_grus",0
+"14","Neuntoeter","Lanius collurio",1,"Woodland","Carnivore","Invertivore","Insessorial","FarmlandBirdIndex","AllBirdIndex",NA,NA,"Lanius_collurio",0
+"15","Heidelerche","Lullula arborea",1,"Woodland","Omnivore","Omnivore","Terrestrial","0","AllBirdIndex",NA,55000,"Lullula_arborea",2
+"16","Blaukehlchen","Luscinia svecica",1,"Grassland","Carnivore","Invertivore","Generalist","0","AllBirdIndex",NA,15000,"Luscinia_svecica",0
+"17","Schwarzmilan","Milvus migrans",NA,"Woodland","Omnivore","Omnivore","Aerial","0",NA,NA,9000,"Milvus_migrans",0
+"18","Rotmilan","Milvus milvus",1,"Shrubland","Omnivore","Omnivore","Generalist","0",NA,NA,15000,"Milvus_milvus",0
+"19","Wespenbussard","Pernis apivorus",1,"Forest","Carnivore","Invertivore","Insessorial","0",NA,NA,12000,"Pernis_apivorus",2
+"20","Grauspecht","Picus  canus",1,"Forest","Carnivore","Invertivore","Insessorial","ForestBirdIndex","AllBirdIndex",NA,18000,"Picus_canus",4

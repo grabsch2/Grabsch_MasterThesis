@@ -1,0 +1,239 @@
+---
+title: "05b Baseline predictions climOnly"
+output: html_notebook
+---
+
+Note: I only provide the prediction dataframe as Rdata in the repositry, not the final rasters
+
+# 1 Preparation
+
+## 1.1 Load packages
+
+```{r}
+
+# Packkages
+library(tidyverse)
+library(mgcv)
+library(gbm)
+library(dismo)
+library(randomForest)
+library(maxnet)
+library(terra)
+library(tidyterra)
+library(ggplot2)
+
+
+```
+
+
+## 1.2 Load models and environmental data
+
+
+```{r}
+
+load("models/final/models_glmgammaxentrfbrt_final_ClimOnly.Rdata",verbose = TRUE)
+
+```
+
+
+
+```{r}
+
+env <- rast('data/env/final/predictor_r_stack_15var_pu_19812010.tif')
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif")
+
+
+```
+
+
+
+
+## 2 Prepare inputs
+
+
+```{r}
+
+env_cur_df <- data.frame(crds(env), as.points(env))
+
+
+```
+
+
+
+
+# 3 Predictions
+
+## 3.1 Predict onto dfs
+
+
+
+
+```{r}
+
+curr_preds_clim_list <- list()
+
+for (sp in names(all_glms_clim)) {
+  
+  df <- data.frame(
+    env_cur_df[,1:2],
+    glm = predict(all_glms_clim[[sp]],env_cur_df,type = 'response'),
+  gam = predict(all_gams_clim[[sp]], env_cur_df, type = 'response'),
+  maxent = predict(all_maxents_clim[[sp]], env_cur_df, type = 'logistic'),
+  rf     = rowMeans(sapply(seq_along(all_rf_clim[[sp]]), function(rep) {
+               predict(all_rf_clim[[sp]][[rep]], 
+                       env_cur_df, 
+                       type = "prob")[, "1"]
+             })),
+    brt = rowMeans(sapply(seq_along(all_brt_clim[[sp]]), function(rep) {
+               predict(all_brt_clim[[sp]][[rep]], 
+                       env_cur_df, 
+                       n.trees = all_brt_clim[[sp]][[rep]]$gbm.call$best.trees,
+                       type = "response")
+             }))
+  )    
+  
+   df$mean <- rowMeans(df[, c("glm","gam","maxent","rf","brt")], na.rm = TRUE)
+   curr_preds_clim_list[[sp]] <- df
+   
+                   
+}
+
+  
+```
+
+
+
+
+
+```{r}
+
+#save(curr_preds_clim_list,file = 'results/final/curr_preds_climOnly/curr_preds_climOnly_glmgammaxentrfbrt_mean.Rdata') 
+
+```
+
+
+## 3.2 Rasterize
+
+
+
+```{r}
+
+load('results/final/curr_preds_climOnly/curr_preds_climOnly_glmgammaxentrfbrt_mean.Rdata',verbose = TRUE)
+
+
+curr_preds_clim_r_outdir <- "results/final/curr_preds_climOnly/sp_raster/pu_template" 
+
+dir.create(curr_preds_clim_r_outdir)
+
+
+curr_preds_clim_r_list <- list()
+
+for (sp in names(curr_preds_clim_list)) {
+  df <- curr_preds_clim_list[[sp]]
+  
+  xy <- as.matrix(df[,c("x","y")])
+  preds <- as.matrix(df[,c("glm","gam","maxent","rf","brt","mean")])
+  
+  r <- rast(pu,nlyrs = ncol(preds))
+  names(r) <- colnames(preds)
+  values(r) <- NA
+  r[cellFromXY(pu,xy)] <- preds
+  
+  
+  curr_preds_clim_r_list[[sp]] <- r
+  writeRaster(r, file.path(curr_preds_clim_r_outdir,paste0(sp,"_curr_preds_climOnly_glmgammaxentrfbrt_mean_raster_pubased.tif")),overwrite = TRUE)
+
+}
+
+
+```
+
+
+
+## 3.3 Visualize rasters
+
+```{r}
+
+
+curr_preds_clim_r_outdir <- "results/final/curr_preds_climOnly/sp_raster/pu_template" 
+
+outdir <- 'results/final/figures/predictions/current_climOnly/pu_template'
+#dir.create(outdir)
+
+curr_preds_clim_r_outdir_files <- list.files(curr_preds_clim_r_outdir, full.names = TRUE)
+
+
+for (i in seq_along(curr_preds_clim_r_outdir_files)) {
+  
+sp_name <- sub("\\_curr_preds_climOnly_glmgammaxentrfbrt_mean_raster_pubased.tif$","",basename(curr_preds_clim_r_outdir_files[i]))
+
+r <- rast(curr_preds_clim_r_outdir_files[i])
+
+p <- ggplot() +
+  tidyterra::geom_spatraster(data = r) +
+  facet_wrap(~lyr, ncol = 3) +
+  scale_fill_whitebox_c(palette = "muted",
+                        limits  = c(0,1)) +
+  labs(fill = "Occ. prob.", title = sp_name) 
+  
+
+print(p)
+
+ggsave(file.path(outdir,paste0(sp_name,"_curr_preds_climOnly_glmgammaxentrfbrt_mean_raster_pubased.png")), plot = p, width = 10, height = 6, dpi = 150)
+
+}
+
+```
+
+
+
+
+
+Alcedo atthis: passt
+
+Botaurus stellaris: braucht Schilf, Röhricht, in den Alpen in Realität nicht vorhanden, aber predicted in glm und gam
+
+Chlidonias niger: stark overpredicted für regressions, well predicted for maxent
+
+Ciconia ciconia: laut NABU gibt es starke Bestandeszunahme in nordwestdeut. Tiefland, passt insgesamt
+
+Ciconia nigra: passt gut
+
+Circus aeruginosus: passt gut
+
+Circus pyrgargus: passt gut
+
+Dendrocoptes medius: insgesamt gut, underpredicted in NordOsten
+
+Dryocopus martius: gut
+
+Emberiza hortulana: overpredicted im Westen bei Regressions, Maxent passt gut
+
+Falco peregrinus: passt gut 
+
+Ficedula albicollis: süden gut dargestellt, wenn auch zu flächig, im Norden und rheingebiet overpredicted
+
+Grus grus: passt gut
+
+Lanius collurio: passt gut
+
+Lullula arborea: passt gut
+
+Luscinia svecica: passt gut, aber Vorkommen in Bayern aber nicht predicted
+
+Milvus migrans: passt gut
+
+Milvus milvus: passt gut
+
+Pernis apivorus: schwer zu beurteilen, da laut Atlas flächendeckend in geringer Dichte; meine Predictions auch flächendeckend bei ca. 0.5 cont. prob; außer süd-west. De, dort über 0.7 
+
+Picus canus: gut, außer Nordostdeutsches Tiefland, da predicted, obwohl in Realität kein Vorkommen
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,111 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+
+# 1 Preparation
+
+## 1.1 Packages
+
+```{r}
+
+library(blockCV)
+library(sf)
+library(tidyverse)
+
+```
+
+
+## 1.2 Load data
+
+
+
+cv_spatial() requires sf objects as input.
+
+```{r}
+
+# Path to the dataframes, that contain thinned species + environmental data
+sp_env_df_outdir <- "data/thinned/final/dataframes"
+(thinned_files <- list.files(sp_env_df_outdir, full.names = TRUE))
+
+# Read in dfs 
+thinned_files <- list.files(sp_env_df_outdir, full.names = TRUE)
+
+thinned_list <- list()
+
+for (i in seq_along(thinned_files)) {
+  
+sp_name <- sub("\\.rds$","",basename(thinned_files[i]))
+
+df <- readRDS(thinned_files[i])
+
+thinned_list[[i]] <- df
+
+}
+
+# Naming based only on genus_epitheton
+names(thinned_list) <- sub("_env\\.rds$", "", basename(thinned_files))
+
+```
+
+
+
+
+```{r}
+
+thinned_sf <- lapply(thinned_list,function(x) {
+
+    st_as_sf(x,coords = c("x","y"),crs= "epsg:3035")
+
+}
+
+)
+
+
+```
+
+
+## 2 Spatial-block creation
+
+
+```{r}
+
+spatial_blocks <- lapply(thinned_sf,function(x) {
+
+cv_spatial(                
+  x = x,
+  column = "occ",
+  size = 200000,               
+  k = 5,                      
+  selection = "random",
+  iteration = 100,
+  plot = TRUE,
+  progress = TRUE
+)
+
+}
+
+)
+
+
+```
+
+
+
+
+
+
+```{r}
+
+#save(spatial_blocks, file = 'data/blocks/final/spatial_blocks_200km.Rdata')
+
+```
+
+
+
+
+
+
+
+

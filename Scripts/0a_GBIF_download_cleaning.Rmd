@@ -1,0 +1,333 @@
+---
+title: "GBIF download"
+output: html_notebook
+---
+
+
+
+ 
+ 
+# 1 Prep
+
+```{r}
+
+
+library(terra)
+library(tidyverse)
+library(rgbif)
+library(data.table)
+library(CoordinateCleaner)
+library(maps)
+
+```
+
+
+
+
+```{r}
+
+SpeciesSelection <- read_delim("data/species/SpeciesLists/SpeciesSelection_use.csv", 
+    delim = ";", escape_double = FALSE, trim_ws = TRUE)
+
+```
+
+
+
+```{r}
+SpeciesSelection
+```
+
+
+```{r}
+# Create species list
+(sp_list <- unique(SpeciesSelection$WissenschaftlicherName))
+
+
+```
+
+
+# 2 GBIF
+
+## 2.1 Downlaod
+
+### 2.1.1 Inquiry preparation
+
+```{r}
+
+
+user <- "grabsch2" #  gbifusername 
+pwd <- "Pangoli1312" # gbif password
+email <- "leonhard.grabsch@uni-potsdam.de" #
+
+```
+
+
+```{r}
+
+# Get GBIF names for species from own species list
+speciesname_backbone_list <- lapply(sp_list, function(x) rgbif::name_backbone(name = x))
+speciesname_backbone_list 
+```
+
+```{r}
+
+
+speciesname_backbone_list_mut <- lapply(seq_along(speciesname_backbone_list), function(i) {
+  sp_match <- speciesname_backbone_list[[i]]
+  sp_match$input <- sp_list[i]
+  sp_match
+})
+
+speciesname_backbone_list_mut
+```
+
+
+```{r}
+
+species_bb_df <- bind_rows(lapply(speciesname_backbone_list_mut, as_tibble)) # Botaurus minutus is missiing, needs to be downloaded separetly
+
+```
+
+
+
+
+
+```{r}
+
+best_matches <- species_bb_df %>%
+  filter(matchType == "EXACT") %>% # if not exact, it can include matches on other taxonomic levels as well
+  group_by(input) %>%   # my species list names as basis 
+  slice_max(confidence) %>% # confidence in matching, only use the highest confidence value. Confiidence without matchType is not sufficient, because it represents the confidence in matching the respective matchType 
+  ungroup()
+
+
+
+valid_keys <- unique(na.omit(best_matches$speciesKey))
+
+```
+
+
+
+
+```{r}
+valid_keys # Bota
+```
+
+
+### 2.1.2 Download
+
+
+```{r}
+
+# Code to download species data from GBIF
+occ_download(
+ pred_in("speciesKey", valid_keys),
+  pred("basisOfRecord", "HUMAN_OBSERVATION"),
+  pred("country", "DE"),
+  pred("hasCoordinate", TRUE),
+  pred("hasGeospatialIssue", FALSE),
+  pred_gte("year", 2015),
+  pred_lte("year", 2024),  
+  pred_gte("month",5),
+  pred_lte("month",7),
+  pred_lte("coordinateUncertaintyInMeters", 250),
+  format = "SIMPLE_CSV",
+  user = user, pwd = pwd, email = email
+)
+
+
+```
+
+
+```{r}
+
+d <- occ_download_get('0000209-260803105813674') %>%
+    occ_download_import()
+
+```
+
+
+
+
+```{r}
+
+gbif_lyrurus_tetrix <- occ_search(country= "DE",scientificName = "Lyrurus tetrix", hasCoordinate=T,year = '2015,2024'  ,  basisOfRecord='HUMAN_OBSERVATION',limit=100000,hasGeospatialIssue = FALSE,coordinateUncertaintyInMeters = '0,250',month = '5,7')
+
+
+```
+
+
+
+
+```{r}
+
+Ixobrychus_minutus <- occ_search(country= "DE",scientificName = "Ixobrychus minutus ", hasCoordinate=T,year = '2015,2024'  ,  basisOfRecord='HUMAN_OBSERVATION',limit=10000,hasGeospatialIssue = FALSE,coordinateUncertaintyInMeters = '0,250',month = '5,7')
+
+Ixobrychus_minutus 
+
+```
+
+
+```{r}
+
+Ixobrychus_minutus_df <- Ixobrychus_minutus$data
+
+```
+
+
+```{r}
+
+#write.csv(Ixobrychus_minutus_df,file="data/species/gbif/final/IxobrychusMinutus_occ.csv")
+
+```
+
+
+
+
+# 3 GBIF data preparation and cleaning
+
+## 3.1 Read in downloaded GBIF data
+
+
+```{r}
+
+# Fread() from data.table package for faster loading of large files
+#birds <- fread('data/species/gbif/final/Archiv/0023833-260623161305970/0023833-260623161305970.csv') # data table package
+birds <- fread("data/species/gbif/final/0000209-260803105813674/0000209-260803105813674.csv")
+Ixobrychus_minutus_df <- fread("data/species/gbif/final/IxobrychusMinutus_occ.csv")
+
+```
+
+```{r}
+
+Ixobrychus_minutus_df <- Ixobrychus_minutus_df %>%
+  mutate(recordedBy = as.character(recordedBy))
+
+birds <- bind_rows(birds, Ixobrychus_minutus_df)
+
+```
+
+
+
+
+
+## Further data filtering
+
+
+### Filter by minimal coordinate accuracy
+
+
+
+```{r}
+
+max(birds$coordinateUncertaintyInMeters,na.rm=TRUE)
+
+
+```
+
+
+
+```{r}
+
+# Exclude all coordinates with less than 3 decimal digits for latitude and longitude (minimal accuracy of 0.001° ~ 111 m)
+(birds <- birds[nchar(sub(".*\\.", "", as.character(birds$decimalLatitude))) >= 3 &
+  nchar(sub(".*\\.", "", as.character(birds$decimalLongitude))) >= 3,])
+
+
+```
+
+
+
+
+
+
+```{r}
+
+(sp_list <- sort(unique(SpeciesSelection$WissenschaftlicherName))) # 41 species in the original species list, that served as basis for the GBIF inquiry
+
+```
+
+
+
+## 3.2 Cleaning
+
+
+### Coordinate cleaner
+
+```{r}
+
+birds_cleaned_coord <- clean_coordinates(
+  x = birds,
+  lon = "decimalLongitude",
+  lat = "decimalLatitude",
+  species = "species",
+  countries = "countryCode",
+  tests = c("centroids", "duplicates", "institutions", "outliers"),
+  inst_rad = 1000
+)
+
+```
+
+```{r}
+
+birds_cleaned_coord_cl <-  birds_cleaned_coord[birds_cleaned_coord$.summary == TRUE,]
+
+```
+
+
+
+
+### Visualisation
+
+```{r}
+
+species_list <- unique(birds$species)
+
+for (sp in species_list) {
+  dat <- birds[birds$species == sp, ]
+  dat_clean <- birds_cleaned_coord[birds_cleaned_coord$species == sp, ]
+
+  map(
+    "world",
+    xlim = c(5, 15),
+    ylim = c(45, 55),
+    col = "gray90",
+    fill = TRUE,
+    bg = "white"
+  )
+
+  points(dat$decimalLongitude, dat$decimalLatitude, col = "red", pch = 19, cex = 0.1)
+  points(dat$decimalLongitude[dat_clean$.summary], dat$decimalLatitude[dat_clean$.summary], col = "blue", pch = 18, cex = 0.1)
+
+  title(main = sp)
+}
+
+```
+
+
+
+
+### Save
+
+```{r}
+
+
+save(birds_cleaned_coord,birds_cleaned_coord_cl,file = "data/cleaned/gbif_cleaned/SpeciesSelection_cleaned_20152024_03082026.Rdata")
+
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

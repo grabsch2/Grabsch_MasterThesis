@@ -1,0 +1,417 @@
+---
+title: "03a Model for climOnly predictor set"
+output: html_notebook
+---
+
+# 1 Preparation
+
+## 1.1 Packages
+
+```{r}
+
+# GAM
+library(mgcv)
+# Maxent
+library(maxnet)
+# RF
+library(randomForest)
+# BRT
+library(gbm)
+library(dismo)
+
+
+```
+
+
+## 1.2 Load data
+
+```{r}
+
+# Path to the dataframes, that contain thinned species + environmental data
+sp_env_df_outdir <- "data/thinned/final/dataframes"
+(thinned_files <- list.files(sp_env_df_outdir, full.names = TRUE))
+
+# Read in dfs 
+thinned_files <- list.files(sp_env_df_outdir, full.names = TRUE)
+
+thinned_list <- list()
+
+for (i in seq_along(thinned_files)) {
+  
+sp_name <- sub("\\.rds$","",basename(thinned_files[i]))
+
+df <- readRDS(thinned_files[i])
+
+thinned_list[[i]] <- df
+
+}
+
+# Naming based only on genus_epitheton
+names(thinned_list) <- sub("_env\\.rds$", "", basename(thinned_files))
+
+```
+
+
+
+
+
+
+# 2 Model input preparation
+
+## 2.1 Predictors
+
+```{r}
+
+
+my_preds_clim <- c("bio04","bio15","bp_prec_sum","bp_tas_mean")
+
+
+```
+
+
+## 2.2 Presence-background Weights
+
+
+```{r}
+
+weight_list <- list()
+
+for (sp in names(thinned_list)) {
+
+
+  df <- thinned_list[[sp]]
+  weights <- ifelse(df$occ == 1, 1, sum(df$occ == 1) / sum(df$occ == 0))
+  weight_list[[sp]] <- weights
+  rm(df)
+                  
+}
+
+```
+
+
+## 2.3 Replicates/Bootstraps for RF and BRT
+
+```{r}
+
+repl_list <- list()
+
+for (sp in names(thinned_list)) {
+  df <- thinned_list[[sp]]
+  ## addition by DZ
+  zero_idx <- which(df$occ == 0)
+  no_pseudoabs <- sum(df$occ==1)
+  set.seed(123)
+  replicates <- data.frame(
+  rep_1 = sample(zero_idx,replace=T, size=no_pseudoabs ),
+  rep_2 =  sample(zero_idx,replace=T, size=no_pseudoabs ),
+  rep_3 = sample(zero_idx,replace=T, size=no_pseudoabs ))
+  
+  repl_list[[sp]] <- replicates
+}
+ 
+```
+
+
+
+```{r}
+
+load("data/replicate_samples/replicate_list.Rdata",verbose = TRUE)
+
+```
+
+
+# 3 Models
+
+
+## 3.1 GLM
+
+
+
+
+```{r}
+
+
+my_preds_linear <- c("bio04","bio15","bp_prec_sum","bp_tas_mean")
+my_preds_quad<- paste0("I(",c("bio04","bio15","bp_prec_sum","bp_tas_mean"), "^2)")
+
+
+
+m_glm_step_clim <- function(df,weights) {
+  
+  lower <- reformulate(my_preds_linear, response = "occ")
+  upper <- reformulate(c(my_preds_linear,my_preds_quad),response = "occ")
+
+  df$weights <- weights
+  
+  
+    glm_model_full <- glm(lower, 
+                          data = df,
+                         family='binomial', 
+                          weights= weights)
+    
+    glm_model <- step(glm_model_full, scope = list(lower = lower, upper = upper),trace = 0)
+    
+  return(glm_model)
+
+}
+
+
+```
+
+
+
+
+
+
+
+```{r}
+
+all_glms_clim <- lapply(seq_along(thinned_list), function(i) {
+  m_glm_step_clim(df = thinned_list[[i]], 
+        weights= weight_list[[i]]) 
+      
+}
+)
+
+names(all_glms_clim) <- names(thinned_list)  
+
+
+  
+```
+
+
+
+
+
+## 3.2 GAM
+
+
+```{r}
+
+m_gam_clim <- function(df,weights) {
+  
+  df$weights <- weights
+
+  
+  
+    smooth_terms <- paste0("s(", my_preds_clim, ", bs = 'cr', k = 4)")
+    formula_str <- paste("occ ~", paste(c(smooth_terms), collapse = " + "))
+   
+  
+    gam_model <- mgcv::gam(
+    formula = as.formula(formula_str),
+    data = df,
+    family = binomial,
+    weights = weights,
+    gamma = 1.5  
+  )
+    
+  
+  return(gam_model)
+}
+
+
+```
+
+
+
+```{r}
+
+all_gams_clim <- lapply(seq_along(thinned_list), function(i) {
+  m_gam_clim(thinned_list[[i]], 
+        weight_list[[i]]) 
+      
+}
+)
+
+names(all_gams_clim) <- names(thinned_list)  
+
+```
+
+
+
+
+## 3.3 Maxent
+
+
+```{r}
+
+m_maxent_clim <- function(df) {
+  
+
+ maxent_model <- maxnet::maxnet(
+      p = df$occ,
+      data = df[, my_preds_clim, drop = FALSE]
+    )
+ 
+ return(maxent_model)
+}
+    
+```
+
+
+
+```{r}
+
+all_maxents_clim <- lapply(seq_along(thinned_list), function(i) {
+  m_maxent_clim(thinned_list[[i]])
+      
+  
+}
+)
+
+names(all_maxents_clim) <- names(thinned_list)  
+
+```
+
+
+
+
+
+## 3.4 Random Forest
+
+I loaded the replicate list already under "Replicates/Bootstraps for RF and BRT"
+
+```{r}
+
+#load("data/replicate_samples/replicate_list.Rdata",verbose = TRUE)
+
+```
+
+
+
+
+```{r}
+
+m_rf_clim <- function(df, zero_rep) {
+  
+  pres_idx <- which(df$occ == 1)
+  
+  models <- vector("list", 3)
+  for (rep in 1:ncol(zero_rep)) {
+    
+     
+  zero_sub_idx <- zero_rep[[rep]] 
+                             
+    train_data <- rbind(
+      df[pres_idx, c("occ", my_preds_clim)],
+      df[zero_sub_idx, c("occ", my_preds_clim)]
+    
+    )
+    
+    models[[rep]] <- randomForest::randomForest(
+      x = train_data[, my_preds_clim, drop = FALSE],
+      y = as.factor(train_data$occ),
+      ntree = 1000,
+      importance = TRUE
+    )
+  }
+  return(models)
+}
+
+```
+
+
+
+
+```{r}
+
+all_rf_clim <- lapply(seq_along(thinned_list), function(i) {
+  m_rf_clim(thinned_list[[i]], 
+        repl_list[[i]]
+       
+       ) 
+      
+}
+)
+
+names(all_rf_clim) <- names(thinned_list)  
+
+```
+
+
+
+
+## 3.5 Boosted Regression Trees
+
+Needs to run with 0.001 learning rate and check nr of grown trees. Elith et al., 2008
+
+
+```{r}
+
+
+m_brt_clim <- function(df,zero_rep) {
+ 
+  
+  pres_idx <- which(df$occ == 1)
+  
+  models <- vector("list", 3)
+  
+ for (rep in 1:ncol(zero_rep)) {
+    
+     
+  
+   zero_sub_idx <- zero_rep[[rep]] 
+                             
+    train_data <- rbind(
+      df[pres_idx, c("occ", my_preds_clim)],
+      df[zero_sub_idx, c("occ", my_preds_clim)]
+    )
+    
+    
+    
+    models[[rep]] <- gbm.step(
+      data = train_data,
+      gbm.x = my_preds_clim,
+      gbm.y = "occ",
+      family = "bernoulli",
+      tree.complexity = 2,
+      bag.fraction = 0.75,
+      learning.rate = 0.001,
+      
+      verbose = FALSE
+    )
+  
+  }
+  return(models)
+}
+
+```
+
+
+
+
+```{r}
+
+all_brt_clim <- lapply(seq_along(thinned_list), function(i) {
+  m_brt_clim(thinned_list[[i]], 
+        repl_list[[i]]
+       
+       ) 
+      
+}
+)
+
+names(all_brt_clim) <- names(thinned_list)  
+
+```
+
+
+
+
+
+
+# Save models
+
+
+
+```{r}
+
+#save(all_glms_clim,all_gams_clim,all_maxents_clim,all_rf_clim,all_brt_clim, file = "models/final/models_glmgammaxentrfbrt_final_ClimOnly.Rdata") 
+
+```
+
+
+
+
+

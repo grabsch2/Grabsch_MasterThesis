@@ -1,0 +1,605 @@
+---
+title: "Model validation Clim Only Models"
+output: html_notebook
+---
+
+
+# 1 Preparation
+
+## 1.1 Packages and supporting functions
+
+```{r}
+
+library(tidyverse)
+library(mgcv)
+library(maxnet)
+library(randomForest)
+library(gbm)
+library(dismo)
+library(PresenceAbsence)
+
+# get supporting functions 
+source('scripts/00_functions.R')
+
+```
+
+
+
+
+## 1.2 Load thinned data and fitted models
+
+
+
+```{r}
+
+# Path to the dataframes, that contain thinned species + environmental data
+sp_env_df_outdir <- "data/thinned/final/dataframes"
+
+# Read in dfs 
+thinned_files <- list.files(sp_env_df_outdir, full.names = TRUE)
+
+thinned_list <- list()
+
+for (i in seq_along(thinned_files)) {
+  
+
+df <- readRDS(thinned_files[i])
+
+thinned_list[[i]] <- df
+
+}
+
+# Naming based only on genus_epitheton
+names(thinned_list) <- sub("_env\\.rds$", "", basename(thinned_files))
+
+```
+
+
+```{r}
+
+load("models/final/models_glmgammaxentrfbrt_final_ClimOnly.Rdata",verbose = TRUE)
+
+```
+
+
+## 1.3 Load replicates and spatial blocks
+
+
+```{r}
+
+load('data/blocks/final/spatial_blocks_200kmRdata',verbose = TRUE)
+
+```
+
+```{r}
+# Replicate datasets for RF and BRT
+load("data/replicate_samples/replicate_list.Rdata",verbose = TRUE)
+
+```
+
+
+
+## 1.4 Predictor set-up
+
+
+
+```{r}
+
+
+
+my_preds_clim <- c("bio04","bio15","bp_prec_sum","bp_tas_mean")
+
+
+
+
+```
+
+
+
+
+# 2 Model validations
+
+For global change analyses, the IUCN recommendstouseat least three algorithms that are asindependent as possible:
+
+https://cmsdocs.s3.amazonaws.com/RedListGuidelines.pdf
+
+
+## GLM
+
+
+
+```{r}
+
+all_predictions_glm_linkept_clim <- list()
+all_results_glm_linkept_clim     <- list()
+mean_results_glm_linkept_clim <- list() 
+
+
+for (sp in names(thinned_list)) {
+
+
+  occ_data <- thinned_list[[sp]]
+
+  folds_list <- spatial_blocks[[sp]]$folds_list
+
+
+  sp_predictions <- rep(NA, nrow(occ_data))
+  sp_results     <- list()
+  sp_selected    <- list() 
+
+  for (i in seq_along(folds_list)) {
+    train_idx <- folds_list[[i]][[1]]
+    test_idx  <- folds_list[[i]][[2]]
+
+    cv_train <- occ_data[train_idx, ]
+    cv_test           <- occ_data[test_idx, ]
+   
+    
+
+   weights_fold <- ifelse(cv_train$occ == 1, 1,
+                      sum(cv_train$occ == 1) / sum(cv_train$occ == 0))
+
+
+
+  glm_base <- glm(
+    formula = formula(all_glms_clim[[sp]]),
+    data    = cv_train,
+    family  = binomial,
+    weights = weights_fold
+)
+    
+  
+    pred_probs <- predict(glm_base, newdata = cv_test, type = "response")
+    sp_predictions[test_idx] <- pred_probs
+
+    sp_results[[i]] <- evalSDM(cv_test$occ, pred_probs)
+
+  }
+
+  all_predictions_glm_linkept_clim[[sp]] <- sp_predictions
+  all_results_glm_linkept_clim[[sp]]     <- sp_results
+  
+  all_results_bind <- do.call(rbind, lapply(all_results_glm_linkept_clim[[sp]], unlist))
+  mean_results_glm_linkept_clim[[sp]] <- colMeans(all_results_bind)
+    
+}
+
+
+
+```
+
+
+
+
+
+```{r}
+
+#save(all_predictions_glm_linkept_clim,all_results_glm_linkept_clim,mean_results_glm_linkept_clim,file = "results/final/validation_results/glm_climonly_validation_final.Rdata")
+
+
+```
+
+
+```{r}
+#load("results/final/validation_results/glm_climonly_validation_final.Rdata",verbose = TRUE)
+```
+
+
+
+
+## GAM
+
+
+```{r}
+
+all_predictions_gam_clim <- list()
+all_results_gam_clim     <- list()
+mean_results_gam_clim <- list()
+
+
+
+for (sp in names(thinned_list)) {
+
+
+  occ_data <- thinned_list[[sp]]
+
+  folds_list <- spatial_blocks[[sp]]$folds_list
+
+
+  sp_predictions <- rep(NA, nrow(occ_data))
+  sp_results     <- list()
+  sp_selected    <- list() 
+
+  for (i in seq_along(folds_list)) {
+    train_idx <- folds_list[[i]][[1]]
+    test_idx  <- folds_list[[i]][[2]]
+
+    cv_train           <- occ_data[train_idx, ]
+    cv_test           <- occ_data[test_idx, ]
+
+
+   
+    
+
+    weights_fold <- ifelse(cv_train$occ == 1, 1,
+                      sum(cv_train$occ == 1) / sum(cv_train$occ == 0))
+
+    
+    
+    formula <- formula(all_gams_clim[[sp]])
+    
+  gam_base <- gam(
+    formula,
+    data = cv_train,
+    family = binomial,
+    weights = weights_fold,
+  )
+
+    pred_probs <- predict( gam_base, newdata = cv_test, type = "response")
+    sp_predictions[test_idx] <- pred_probs
+
+    sp_results[[i]] <- evalSDM(cv_test$occ, pred_probs)
+
+  }
+
+  all_predictions_gam_clim[[sp]] <- sp_predictions
+  all_results_gam_clim[[sp]]     <- sp_results
+  
+  all_results_bind <- do.call(rbind, lapply(all_results_gam_clim[[sp]], unlist))
+  mean_results_gam_clim[[sp]] <- colMeans(all_results_bind)
+    
+}
+
+
+```
+
+
+
+```{r}
+
+#save(all_predictions_gam_clim,all_results_gam_clim,mean_results_gam_clim,file = "results/final/validation_results/gam_climonly_validation_final.Rdata")
+
+
+
+```
+
+
+```{r}
+#load("results/final/validation_results/gam_climonly_validation_final.Rdata")
+```
+
+
+
+## MAXENT
+
+
+
+```{r}
+
+
+all_predictions_maxent_clim <- list()
+all_results_maxent_clim     <- list()
+mean_results_maxent_clim <- list()
+
+for (sp in names(thinned_list)) {
+
+
+  occ_data <- thinned_list[[sp]]
+ 
+  folds_list <- spatial_blocks[[sp]]$folds_list
+
+  
+ 
+  sp_predictions <- rep(NA, nrow(occ_data))
+  sp_results     <- list()
+  
+  for (i in seq_along(folds_list)) {
+    train_idx <- folds_list[[i]][[1]]
+    test_idx  <- folds_list[[i]][[2]]
+    
+    cv_train <- occ_data[train_idx, ]
+    cv_test           <- occ_data[test_idx, ]
+
+    
+    
+    
+    cv_maxent <- maxnet::maxnet(
+      p = cv_train$occ,
+      data = cv_train[, my_preds_clim, drop = FALSE]
+    )
+    
+  
+    
+    pred_probs <- predict(cv_maxent,
+                          newdata = cv_test[, my_preds_clim, drop = FALSE],
+                          type = 'logistic')
+    
+    sp_predictions[test_idx] <- pred_probs
+    
+    sp_results[[i]] <- evalSDM(cv_test$occ, pred_probs)
+    
+  }
+  
+
+  all_predictions_maxent_clim[[sp]] <- sp_predictions
+  all_results_maxent_clim[[sp]]     <- sp_results
+  
+  all_results_bind <- do.call(rbind, lapply(all_results_maxent_clim[[sp]], unlist))
+  mean_results_maxent_clim[[sp]] <- colMeans(all_results_bind)
+  
+}
+
+
+```
+
+
+
+
+
+```{r}
+
+
+save(all_predictions_maxent_clim,all_results_maxent_clim,mean_results_maxent_clim,file = "results/final/validation_results/maxent_climonly_validation.Rdata")
+
+
+```
+
+
+
+
+ 
+
+## Random forest 
+
+
+```{r}
+
+
+all_predictions_rf_clim <- list()
+all_results_rf_clim     <- list()
+mean_results_rf_clim <- list()
+overall_perf_rf_clim <- list()
+
+for (sp in names(thinned_list))  {
+  
+  
+  occ_data <- thinned_list[[sp]]
+
+
+  folds_list <- spatial_blocks[[sp]]$folds_list
+  
+  n_folds <- length(folds_list)
+  
+  zero_rep <- repl_list[[sp]]
+  
+  sp_predmat <- matrix(NA, nrow = nrow(occ_data), ncol = 3)
+ 
+  
+  sp_results <- list()
+  
+  for (i in seq_len(n_folds)) {
+    train_idx <- folds_list[[i]][[1]]
+    test_idx  <- folds_list[[i]][[2]]
+    
+    for (rep in 1:ncol(zero_rep)) {
+      orig_train_rows <- train_idx[
+        occ_data$occ[train_idx] == 1 | 
+        (occ_data$occ[train_idx] == 0 & train_idx %in% zero_rep[[rep]])
+      ]
+      
+      
+      train_data <- rbind(
+        occ_data[orig_train_rows, c("occ", my_preds_clim)]
+        
+      )
+      
+      
+     
+      rf_fit <- update(all_rf_clim[[sp]][[rep]], data = train_data)
+      
+      
+      
+      pred_probs <- predict(rf_fit,
+                            newdata = occ_data[test_idx, my_preds_clim, drop = FALSE],
+                            type = "prob")[, "1"]
+      
+      sp_predmat[test_idx, rep] <- pred_probs
+    }
+    
+    fold_ensemble <- rowMeans(sp_predmat[test_idx, , drop = FALSE], na.rm = TRUE)
+    sp_results[[i]] <- evalSDM(occ_data$occ[test_idx], fold_ensemble)
+  
+   
+  }
+  
+  sp_ensemble_pred <- rowMeans(sp_predmat, na.rm = TRUE)
+ 
+  
+  all_predictions_rf_clim[[sp]] <- sp_ensemble_pred
+  all_results_rf_clim[[sp]]     <- sp_results
+  
+  overall_perf_rf_clim[[sp]] <- evalSDM(occ_data$occ, sp_ensemble_pred)
+  
+                  
+  all_results_bind <- do.call(rbind, lapply(sp_results, unlist))
+  mean_results_rf_clim[[sp]] <- colMeans(all_results_bind)
+  
+  
+}
+
+
+
+```
+
+
+```{r}
+
+save(all_predictions_rf_clim,all_results_rf_clim,mean_results_rf_clim,file = "results/final/validation_results/rf_climonly_validation.Rdata")
+
+```
+
+
+
+
+## BRT
+
+
+
+
+
+
+```{r}
+
+
+all_predictions_brt_clim <- list()
+all_results_brt_clim     <- list()
+mean_results_brt_clim <- list()
+overall_perf_brt_clim <- list()
+
+for (sp in names(thinned_list))  {
+  
+  
+  occ_data <- thinned_list[[sp]]
+
+ 
+  folds_list <- spatial_blocks[[sp]]$folds_list
+  
+  n_folds <- length(folds_list)
+  
+  zero_rep <- repl_list[[sp]]
+  
+  sp_predmat <- matrix(NA, nrow = nrow(occ_data), ncol = 3)
+ 
+  
+  sp_results <- list()
+  
+    
+    for (i in seq_len(n_folds)) {
+    train_idx <- folds_list[[i]][[1]]
+    test_idx  <- folds_list[[i]][[2]]
+    
+    for (rep in 1:ncol(zero_rep)) {
+      orig_train_rows <- train_idx[
+        occ_data$occ[train_idx] == 1 | 
+        (occ_data$occ[train_idx] == 0 & train_idx %in% zero_rep[[rep]])
+      ]
+      
+      
+      train_data <-  occ_data[orig_train_rows, c("occ", my_preds_clim)]
+      
+      
+      brt_fit <- gbm::gbm(formula = as.formula(paste("occ ~", paste(my_preds_clim, collapse = " + "))),
+                          distribution = 'bernoulli',
+                          data = train_data[,c("occ",my_preds_clim),drop = FALSE],
+                          n.trees = all_brt_clim[[sp]][[rep]]$gbm.call$best.trees,
+                          shrinkage = all_brt_clim[[sp]][[rep]]$gbm.call$learning.rate,
+                          bag.fraction = all_brt_clim[[sp]][[rep]]$gbm.call$bag.fraction,
+                          interaction.depth = all_brt_clim[[sp]][[rep]]$gbm.call$tree.complexity
+      )
+      
+     
+  
+      pred_probs <- predict(brt_fit,
+                            newdata = occ_data[test_idx, my_preds_clim, drop = FALSE],
+                            n.trees = all_brt_clim[[sp]][[rep]]$gbm.call$best.trees,
+                            type = "response"
+                            )
+      
+      sp_predmat[test_idx, rep] <- pred_probs
+      
+    }
+    
+    
+    fold_ensemble <- rowMeans(sp_predmat[test_idx, , drop = FALSE], na.rm = TRUE)
+    sp_results[[i]] <- evalSDM(occ_data$occ[test_idx], fold_ensemble)
+    
+  }
+  
+  
+  sp_ensemble_pred <- rowMeans(sp_predmat, na.rm = TRUE)
+ 
+  
+  all_predictions_brt_clim[[sp]] <- sp_ensemble_pred
+  all_results_brt_clim[[sp]]     <- sp_results
+  
+  overall_perf_brt_clim[[sp]] <- evalSDM(occ_data$occ, sp_ensemble_pred)
+  
+                  
+  all_results_bind <- do.call(rbind, lapply(sp_results, unlist))
+  mean_results_brt_clim[[sp]] <- colMeans(all_results_bind)
+}
+
+
+
+```
+
+
+```{r}
+mean_results_brt_clim
+```
+
+```{r}
+
+save(all_predictions_brt_clim,all_results_brt_clim,mean_results_brt_clim,file = "results/final/validation_results/brt_climonly_validation.Rdata")
+
+```
+
+
+
+# 3 Ensemble validation
+
+
+
+```{r}
+
+load("results/final/validation_results/glm_climonly_validation_final.Rdata",verbose = TRUE)
+load("results/final/validation_results/gam_climonly_validation_final.Rdata",verbose = TRUE)
+load("results/final/validation_results/maxent_climonly_validation.Rdata",verbose = TRUE)
+load("results/final/validation_results/rf_climonly_validation.Rdata",verbose = TRUE)
+load("results/final/validation_results/brt_climonly_validation.Rdata", verbose = TRUE)
+
+```
+
+
+```{r}
+
+all_ensemble_predictions_clim <- list()
+all_ensemble_performances_clim <- list()
+
+for (sp in names(thinned_list)) {
+  occ_data <- thinned_list[[sp]]
+  preds_glm_clim <- all_predictions_glm_linkept_clim[[sp]]
+  preds_gam_clim <- all_predictions_gam_clim[[sp]]
+  preds_maxent_clim <- all_predictions_maxent_clim[[sp]]
+  preds_rf_clim <- all_predictions_rf_clim[[sp]]
+  preds_brt_clim <- all_predictions_brt_clim[[sp]]
+  
+  preds_ens  <- rowMeans(data.frame(preds_glm_clim,preds_gam_clim,preds_maxent_clim,preds_rf_clim,preds_brt_clim))
+  
+  all_ensemble_predictions_clim[[sp]]  <- preds_ens
+  
+  all_ensemble_performances_clim[[sp]] <- evalSDM(occ_data$occ,preds_ens)
+ 
+ 
+}
+
+  
+```
+
+
+
+
+```{r}
+
+#save(all_ensemble_predictions_clim,all_ensemble_performances_clim,file = "results/final/validation_results/mean_ensemble_validation_final_ClimOnly.Rdata")
+
+```
+
+
+```{r}
+
+load("results/final/validation_results/mean_ensemble_validation_final_ClimOnly.Rdata",verbose = TRUE)
+
+```
+
+

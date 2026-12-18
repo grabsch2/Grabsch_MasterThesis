@@ -1,0 +1,1225 @@
+---
+title: "Priorisation results final"
+output: html_notebook
+---
+
+
+# 1 Preparation
+
+## 1.1 Packages
+
+```{r}
+
+library(terra)
+library(tidyterra)
+library(tidyverse)
+library(ggplot2)
+library(prioritizr)
+library(patchwork)
+library(ggtext)
+```
+
+
+## 1.2 Load Priorisation Outputs
+
+
+```{r}
+
+load('output/final/PriorisationSolutions/main/problemI_ssp126_solution_evaluation.Rdata',verbose = TRUE)
+load('output/final/PriorisationSolutions/main/problemI_ssp370_solution_evaluation.Rdata',verbose = TRUE)
+load('output/final/PriorisationSolutions/main/problemII_ssp126_solution_evaluation.Rdata',verbose = TRUE)
+load('output/final/PriorisationSolutions/main/problemII_ssp370_solution_evaluation.Rdata',verbose = TRUE)
+
+```
+
+
+```{r}
+
+prio_main_raster_path <- 'output/final/PriorisationSolutions/main/raster'
+
+p_I_126_s <- rast(file.path(prio_main_raster_path,"problemI_ssp126_solution.tif"))
+p_I_370_s <- rast(file.path(prio_main_raster_path,"problemI_ssp370_solution.tif"))
+p_II_126_s <- rast(file.path(prio_main_raster_path,"problemII_ssp126_solution.tif"))
+p_II_370_s <- rast(file.path(prio_main_raster_path,"problemII_ssp370_solution.tif"))
+
+```
+
+
+
+
+## 1.3 Model performances
+
+```{r}
+
+load("results/final/validation_results/mean_ensemble_validation_final.Rdata",verbose = TRUE)
+
+```
+
+
+## 1.4 Species trait information
+
+```{r}
+
+(SpeciesSelection_final <- read.csv("data/species/SpeciesLists/SpeciesSelection_final20.csv"))
+
+SpeciesSelection_final <- SpeciesSelection_final %>%
+    mutate(Species_group = case_when(
+      Habitat %in% c("Forest", "Woodland")        ~ "Forest",
+        Habitat %in% c("Wetland", "Riverine")       ~ "Wetland",
+        Habitat %in% c("Grassland", "Shrubland")    ~ "Openland"
+      )
+    )
+
+```
+
+
+
+
+## 1.5 Landuse information
+
+### Planning unit
+
+```{r}
+
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif") # template for recreating the rasters 
+
+```
+
+
+
+### Inside scenario - Locked-out
+
+```{r}
+
+locked_out_126_ins <- rast("data/PrioInput/lockedout_problemI_pu_cr_based_3035_correctedthresh_ssp126_InsideScenario.tif") #
+locked_out_370_ins <- rast("data/PrioInput/lockedout_problemI_pu_cr_based_3035_correctedthresh_ssp370_InsideScenario.tif") #
+
+
+```
+
+
+### Beyond scenario - Locked-out
+
+```{r}
+
+locked_out_126_beyondscen <- rast("data/PrioInput/locked_out_pu_cr_based_3035_correctedthresh_ssp126_beyond.tif")
+locked_out_370_beyondscen <- rast("data/PrioInput/locked_out_pu_cr_based_3035_correctedthresh_ssp370_beyond.tif")
+
+
+```
+
+
+### Locked in sites
+
+Carbon rich ecosystems and existing strict protection areas locked in both priorisation scenarios, if they are outside of urban areas.
+
+```{r}
+
+locked_in <- rast("data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb.tif") # for plotting only
+locked_in_126 <- rast("data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb126.tif")
+locked_in_370 <- rast("data/PrioInput/locked_in_strict_og_pl_pu_cr_based_3035_correctedthreshold_notUrb370.tif")
+
+```
+
+
+### Spatial units, that serve as reference for solution representation
+
+
+
+```{r}
+
+NDA_Ger_bin_05 <- rast("data/cdda/PrioInput/NDA_Ger_2025_bin05.tif") # total nationaly determined areas
+natura2000_bin_04 <- rast("data/cdda/PrioInput/natura2000_bin_04.tif") # natura 2000 sites
+PA_nourb <- rast("data/PrioInput/PA_network_NDA+NATURA2000_2019.tif") # non-urban PAs (NDA + Natura 2000), baseline year
+
+PA_nourb_126 <- rast("data/PrioInput/PA_network_NDA+NATURA2000_ssp126.tif") # non-urban PAs (NDA + Natura 2000),cells that were between 2019 and 2100 never urban
+PA_nourb_370 <- rast("data/PrioInput/PA_network_NDA+NATURA2000_ssp370.tif")# non-urban PAs (NDA + Natura 2000), cells that were between 2019 and 2100 never urban baseline year
+
+NDA_strict_bin_05 <- rast("data/cdda/PrioInput/NDA_strict_2025_bin05.tif") # strict reserves
+og_Ger_bin_042 <- rast("data/oldgrowth/PrioInput/Oldgrowth_Ger_binarized_042.tif") # oldgrowth forests
+peatland_3035 <- rast("data/peatland/CRAFTY_Extraction(peatland_crafty_3035.tif") # peatlands
+
+
+```
+
+
+
+## 1.6 Merge priorisation evaluations and trait data
+
+Bind all evaluation tables, Inside and Beyond under both SSPs
+
+```{r}
+
+coverage_results <- list(eval_tcov_p_I_126, eval_tcov_p_I_370, eval_tcov_p_II_126,  eval_tcov_p_II_370_s)
+
+
+coverage_results_1 <- lapply(coverage_results,function(x) {
+  x <- x %>%
+    separate(feature, into = c("genus","epitheton","ssp","tp"),
+             sep = "_", remove = FALSE) %>%
+    mutate(genus_epitheton = paste0(genus,"_",epitheton),
+            tp = coalesce(tp,"current")) %>%
+    select(-genus,-epitheton)
+             
+})
+
+names(coverage_results_1) <- c("p_I_126", "p_I_370",  "p_II_126", "p_II_370s")
+
+
+```
+
+
+```{r}
+
+coverage_trait_merge <- lapply(coverage_results_1, function(x) {
+  
+  merge <- x %>% left_join(
+    SpeciesSelection_final %>% 
+      select(genus_epitheton,  Habitat, TrophyLevel, Lifestyle, Index_1, AllBirdIndex, DDA_RedListCat
+      ),
+    by = "genus_epitheton" )
+  
+} 
+)
+
+names(coverage_trait_merge) <- c("p_I_126", "p_I_370",  "p_II_126", "p_II_370s")
+
+coverage_trait_merge_1 <- lapply(coverage_trait_merge, function(x) {
+  x <- x %>%
+    mutate(HabitatType = case_when(
+      Habitat %in% c("Forest", "Woodland")        ~ "Forest",
+        Habitat %in% c("Wetland", "Riverine")       ~ "Wetland",
+        Habitat %in% c("Grassland", "Shrubland")    ~ "Open_SemiOpen"
+      )
+    )
+  
+})
+  
+
+names(coverage_trait_merge_1) <- c("p_I_126", "p_I_370",  "p_II_126", "p_II_370")
+
+```
+
+
+# 2 Figures
+
+## 2.1 Plot Inside scenario solutions for both SSPs
+
+
+
+```{r}
+
+pu_poly <- vect("data/germ_adm/eea_AdminBoundaries/PlanningUnit_poly_1km_epsg3035_CraftyBased.shp")
+  
+problem_I_ssp126370 <- c(p_I_126_s,p_I_370_s,locked_in,PA_nourb) # create
+names(problem_I_ssp126370) <- c("problem_I_ssp126_solution","problem_I_ssp370_solution","locked_in","PA_network")
+
+ssp126 <- problem_I_ssp126370[[1]]
+ssp370 <- problem_I_ssp126370[[2]]
+locked_in <- problem_I_ssp126370[[3]]
+PA_total <- problem_I_ssp126370[[4]]
+
+map <- ifel(ssp126 == 1 & ssp370 == 0, 3,
+  ifel(ssp126 == 0 & ssp370 == 1, 4,
+    ifel(ssp126 == 1 & ssp370 == 1,
+      ifel(locked_in == 1, 1, 2),  
+      ifel(ssp126 == 0 & ssp370 == 0 & PA_total == 0, 6,
+           ifel(PA_total == 1, 5, NA)))))
+#
+area <- expanse(map,unit = "km",byValue = TRUE)
+
+area_km2 <- setNames(area$area,area$value)[as.character(1:6)]
+    
+rounding <- function(x) format(round(x), big.mark = ",")
+                                      
+classes <- c("Locked-in: Existing StPAs\nand high-carbon ecosystems",
+             "Prioritzed under both SSPs,\nexcl. locked-in sites",
+             "Only prioritzed under SSP1-2.6",
+             "Only prioritzed under SSP3-7.0",
+             "Remaining protected area network",
+             "Neither")
+labs <- paste0(classes," (",rounding(area_km2)," km²)")
+
+
+problem_I_ssp126370_map <- as.factor(map)
+levels(problem_I_ssp126370_map) <- data.frame(ID = 1:6, class = labs)
+
+cols <- setNames(c("black", "brown", "green", "blue", "lightgrey","white"), labs)
+
+p <- ggplot() + 
+  
+  tidyterra::geom_spatvector(
+  data = pu_poly,
+  fill = NA,
+  colour = "black",
+  linewidth = 0.2,
+  show.legend = FALSE
+) +
+  tidyterra::geom_spatraster(data = problem_I_ssp126370_map) +
+  scale_fill_manual(
+    values = cols,
+    breaks = labs[1:6],
+    na.value = "transparent",
+    na.translate = FALSE,
+      drop = FALSE,
+    name = NULL
+  ) +
+ theme_minimal()
+  
+
+p
+
+ggsave("results/final/figures/priorisation/Maps/problem_I_ssp126_370_solution_map_locked_in_final_nogrey.png", plot = p, width = 10, height = 6, dpi = 150)
+
+```
+
+
+## 2.2 Comparison of Inside vs Beyond scenario solution quality
+
+### Prepare the data
+
+
+```{r}
+
+plot_df <- bind_rows(coverage_trait_merge_1, .id = "set") %>%
+  mutate(
+    setup = factor(ifelse(grepl("^p_II_", set), "pII", "pI"),
+                    levels = c("pI", "pII")),
+    ssp_id = sub(".*_(126|370)$", "\\1", set)
+  )
+
+
+```
+
+
+```{r}
+
+
+ratio_df <- plot_df %>%
+  filter(!is.na(HabitatType)) %>%
+  transmute(ssp_id, genus_epitheton, tp, HabitatType,
+            approach = ifelse(setup == "pII", "II", "I"),
+            relative_met)
+
+dups <- ratio_df %>% count(ssp_id, genus_epitheton, tp, approach) %>% filter(n > 1)
+stopifnot(nrow(dups) == 0)
+
+ratio_df <- ratio_df %>%
+  pivot_wider(names_from = approach, values_from = relative_met,
+              names_prefix = "met_") %>%
+  mutate(ratio = met_II / met_I)  
+
+
+ratio_df %>% filter(is.na(ratio)) %>% count(HabitatType, ssp_id)
+
+ratio_all <- ratio_df %>%
+  filter(!is.na(ratio)) %>%
+  mutate(ssp_id = factor(ssp_id, levels = c("126", "370"),
+                         labels = c("SSP1-2.6", "SSP3-7.0")))
+
+```
+
+
+
+```{r}
+
+ratio_all$change <- (ratio_all$ratio - 1) * 100 # + indicates Beyond scenario achieves the arget better, - Inside scenario is better
+
+```
+
+### Prepare the plot
+
+```{r}
+
+ratio_all <- ratio_all %>%
+  left_join(SpeciesSelection_final %>% select(genus_epitheton, DDA_RedListCat),by = "genus_epitheton")
+
+```
+
+
+Support by Claude (Anthropic)
+
+```{r}
+
+library(ggtext)
+
+cols_sign <- c(Decrease = "#2166AC", Increase = "#B2182B")
+shp_tp    <- c(current = 21, Fut1 = 22, Fut2 = 24)   # circle, square, triangle
+tp_levels <- names(shp_tp)
+
+# vertical offsets so the periods of one species don't overlap
+offs <- setNames(seq(0.25, -0.25, length.out = length(tp_levels)), tp_levels)
+
+dat <- ratio_all %>%
+  mutate(sp   = forcats::fct_reorder(genus_epitheton, ratio, median),
+         sign = factor(ifelse(change < 0, "Decrease", "Increase"),
+                       levels = c("Decrease", "Increase")),
+         tp   = factor(tp, levels = tp_levels))
+
+
+p_sp <- ggplot(dat, aes(y = sp)) +
+  geom_vline(xintercept = 0, colour = "grey40") +
+  # one layer per time period, each nudged vertically
+  lapply(tp_levels, function(t) {
+    list(
+      geom_segment(data = filter(dat, tp == t),
+                   aes(x = 0, xend = change, yend = sp, colour = sign),
+                   linewidth = 0.5, alpha = 0.85,
+                   position = position_nudge(y = offs[[t]])),
+      geom_point(data = filter(dat, tp == t),
+                 aes(x = change, shape = tp, fill = sign),
+                 colour = "black", size = 2.3, stroke = 0.3,
+                 position = position_nudge(y = offs[[t]]))
+    )
+  }) +
+  facet_grid(HabitatType ~ ssp_id, scales = "free_y", space = "free_y",
+             labeller = labeller(HabitatType = c(
+               Forest = "Forest", Open_SemiOpen = "Openland",
+               Wetland = "Wetland"))) +
+  scale_x_continuous(breaks = seq(-100, 75, 25)) +
+  scale_colour_manual(values = cols_sign, guide = "none") +
+  scale_fill_manual(
+    values = cols_sign,
+    name   = NULL,
+    breaks = c("Decrease", "Increase"),
+    labels = c(
+      "Decrease under *Beyond* scenario<br>compared to the *Inside* scenario",
+      "Increase under *Beyond* scenario<br>compared to the *Inside* scenario"
+    ),
+    guide  = guide_legend(override.aes = list(shape = 21))
+  ) +
+  scale_shape_manual(name = "Time period", values = shp_tp,
+                     labels = c(current = "Current",
+                                Fut1 = "2041\u20132070",
+                                Fut2 = "2071\u20132100"),
+                     guide = guide_legend(override.aes = list(fill = "grey70"))) +
+  labs(x = "Ability to achieve strict protection status \n for 50% of the planning region's total habitat suitability sum (%)",
+       y = NULL) +
+  theme_bw(base_family = "Arial") +
+  theme(axis.text.y = element_text(face = "italic"),
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold"),
+        panel.grid.minor = element_blank(),
+        legend.text        = element_markdown(lineheight = 0.9),   # space between the two lines
+    legend.key.spacing.y = unit(0.35, "cm")    )
+
+p_sp
+
+ggsave("results/final/figures/priorisation/boxplots/relmet_change_specieslevel_arrows_1.png",
+      p_sp, width = 16, height = 18, units = "cm", dpi = 300)
+
+```
+
+
+## 2.3 Comparison of Inside vs Beyond scenario solution Map
+
+### SSP1-2.6
+
+```{r}
+library(patchwork)
+```
+
+
+```{r}
+
+problem_I_II_ssp126 <- c(p_I_126_s,p_II_126_s,locked_in,PA_nourb) # create
+
+
+map <- ifel(problem_I_II_ssp126[[1]] == 1 & problem_I_II_ssp126[[2]] == 0, 1,
+         ifel(problem_I_II_ssp126[[1]] == 0 & problem_I_II_ssp126[[2]] == 1, 2,
+           ifel(problem_I_II_ssp126[[1]] == 1 & problem_I_II_ssp126[[2]] == 1,
+             ifel(problem_I_II_ssp126[[3]] == 1, 4, 3), 
+             ifel(problem_I_II_ssp126[[4]] == 1, 5,      
+               ifel(problem_I_II_ssp126[[4]] == 0, 6,    # 
+                 NA)                                     
+             )
+           )
+         )
+       )
+area <- expanse(map,unit = "km",byValue = TRUE)
+area_km2 <- setNames(area$area,area$value)[as.character(1:6)]
+
+rounding <- function(x) format(round(x), big.mark = ",")
+
+                                      
+classes <- c("Inside scenario only", "Beyond scenario only","Both","Existing strict protection sites\nand highcarbon ecosystems outside of urban areas","Existing network of protected areas \noutside prioritized areas","Neither")
+labs <- paste0(classes," (",rounding(area_km2)," km²)")
+
+
+problem_I_II_ssp126_map  <- as.factor(map)
+
+
+levels(problem_I_II_ssp126_map) <- data.frame(ID = 1:6, class = labs)
+
+cols <- setNames(c("green", "blue", "brown", "black","darkgrey", "lightgrey"), labs)
+
+p <- ggplot() +
+  tidyterra::geom_spatraster(data = problem_I_II_ssp126_map) +
+  scale_fill_manual(
+    values = cols,
+    breaks = labs[1:5],
+    na.value = "transparent",
+    na.translate = FALSE,
+      drop = FALSE,
+    name = NULL
+  ) +
+  labs(title = "Inside vs Beyond prioritization scenario solution under SSP1-2.6") +
+ theme_minimal()
+  
+
+p
+
+
+
+ggsave("results/final/figures/priorisation/Maps/problem_I_II_ssp126_solution_map_final_1.png", plot = p, width = 10, height = 6, dpi = 150)
+
+```
+
+### SSP3-7.0
+
+
+```{r}
+
+problem_I_II_ssp370 <- c(p_I_370_s,p_II_370_s,locked_in,PA_nourb) # create
+
+
+
+
+map <- ifel(problem_I_II_ssp370[[1]] == 1 & problem_I_II_ssp370[[2]] == 0, 1,
+         ifel(problem_I_II_ssp370[[1]] == 0 & problem_I_II_ssp370[[2]] == 1, 2,
+           ifel(problem_I_II_ssp370[[1]] == 1 & problem_I_II_ssp370[[2]] == 1,
+             ifel(problem_I_II_ssp370[[3]] == 1, 4, 3), 
+             ifel(problem_I_II_ssp370[[4]] == 1, 5,      
+               ifel(problem_I_II_ssp370[[4]] == 0, 6,    # 
+                 NA)                                     
+             )
+           )
+         )
+       )
+area <- expanse(map,unit = "km",byValue = TRUE)
+area_km2 <- setNames(area$area,area$value)[as.character(1:6)]
+
+rounding <- function(x) format(round(x), big.mark = ",")
+
+                                      
+classes <- c("Only priorised under Inside scenario only", "Only priorised under Beyond scenario","Priorised under both scenarios\n excl. locked-in sites" ,"Locked-in: Existing strict protection sites\nand high-carbon  ecosystems","Existing network of protected areas \n excl. locked-in sites and priorised areas","Neither")
+labs <- paste0(classes," (",rounding(area_km2)," km²)")
+
+
+problem_I_II_ssp370_map  <- as.factor(map)
+
+
+levels(problem_I_II_ssp370_map) <- data.frame(ID = 1:6, class = labs)
+
+cols <- setNames(c("green", "blue", "brown", "black","darkgrey", "lightgrey"), labs)
+
+p <- ggplot() +
+  tidyterra::geom_spatraster(data = problem_I_II_ssp370_map) +
+  scale_fill_manual(
+    values = cols,
+    breaks = labs[1:5],
+    na.value = "transparent",
+    na.translate = FALSE,
+      drop = FALSE,
+    name = NULL
+  )
+ theme_minimal()
+  
+
+p
+
+
+
+ggsave("results/final/figures/priorisation/Maps/problem_I_II_ssp370_solution_map_final.png", plot = p, width = 10, height = 6, dpi = 150)
+
+```
+### SSP1-2.6 and SSP3-7.0 in one plot
+
+```{r}
+
+pu_poly <- vect("data/germ_adm/eea_AdminBoundaries/PlanningUnit_poly_1km_epsg3035_CraftyBased.shp")
+
+
+classes <- c("Only prioritized under Inside scenario",
+             "Only prioritized under Beyond scenario",
+             "Prioritized under both scenarios,\nexcl. locked-in sites",
+             "Locked-in: Existing StPAs\nand high-carbon ecosystems",
+             "Existing network of PAs",
+             "Neither")
+cols <- setNames(c("green", "blue", "brown", "black", "lightgrey","white"), classes)
+
+rounding <- function(x) format(round(x), big.mark = ",")
+
+
+make_map <- function(p_in, p_bey, locked_in, pas) {
+  map <- ifel(p_in == 1 & p_bey == 0, 1,
+         ifel(p_in == 0 & p_bey == 1, 2,
+           ifel(p_in == 1 & p_bey == 1,
+                ifel(locked_in == 1, 4, 3),
+                ifel(pas  == 1, 5,
+                     ifel(pas == 0, 6, NA)))))
+
+  area     <- expanse(map, unit = "km", byValue = TRUE)
+  area_km2 <- setNames(area$area, area$value)[as.character(1:6)]
+
+  f <- as.factor(map)
+  levels(f) <- data.frame(ID = 1:6, class = classes)
+  list(map = f, area = area_km2)
+}
+
+m126 <- make_map(p_I_126_s, p_II_126_s, locked_in_126,PA_nourb_126)
+m370 <- make_map(p_I_370_s, p_II_370_s, locked_in_370, PA_nourb_370)
+
+
+to_md <- function(x) {
+  x <- gsub("\n", "<br>", x, fixed = TRUE)
+  x <- gsub("Inside", "*Inside*", x, fixed = TRUE)
+  gsub("Beyond", "*Beyond*", x, fixed = TRUE)
+}
+
+leg_labs <- paste0(to_md(classes), "<br> (A) SSP1-2.6: ", rounding(m126$area),
+                   " km\u00B2; (B) SSP3-7.0: ", rounding(m370$area), " km\u00B2")
+leg_labs[4] <- paste0(to_md(classes[4]), "<br>", rounding(m126$area[4]), " km\u00B2")
+
+ord <- c(4, 3, 1, 2, 5)
+
+make_panel <- function(m, title) {
+  ggplot() + 
+    tidyterra::geom_spatvector(
+  data = pu_poly,
+  fill = NA,
+  colour = "black",
+  linewidth = 0.2,
+  show.legend = FALSE
+) +
+    geom_spatraster(data = m$map) +
+    scale_fill_manual(values = cols,
+                      breaks = classes[ord],
+                      labels = leg_labs[ord],
+                      na.value = "transparent", na.translate = FALSE,
+                      drop = FALSE, name = NULL) +
+    labs(title = title) +
+    theme_void() +
+    theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+}
+
+pA <- make_panel(m126, "SSP1-2.6")
+pB <- make_panel(m370, "SSP3-7.0")
+
+
+#   patchwork package
+p_maps <- (pA + pB) +
+  plot_layout(guides = "collect") +
+  plot_annotation(tag_levels = "A") &
+  theme(legend.position = "bottom",
+        legend.text = element_markdown(size = 8, lineheight = 0.9),   # was element_text
+        legend.key.size = unit(0.4, "cm"),
+        legend.margin = margin(t = 0, b = 0),
+        legend.box.margin = margin(t = -5)) &
+  guides(fill = guide_legend(nrow = 2, byrow = TRUE))
+
+
+
+ggsave("results/final/figures/priorisation/Maps/maps_inside_vs_beyond_1nogrey.png", p_maps,
+     width = 11, height = 7, dpi = 300)
+
+```
+
+
+
+# 3 Quantify representation in relevant spatial units
+
+To display the solution evaluation more meaning full, I create reference information on how well the features are represented in the current network of protected areas outside of urban areas as this is absolute held coming from this overlap is the maximum available for problem I solution.
+The eval_target_coverage_summary() function just grabbs, the feature data from the planning problem and evaluates the coverage against the inputed binary raster. To evaluate planning problem priorisation solutions, we input the solution as second argument, but in this case I am interested in the max possible coverage of the features under my planning problem, and therefore inputted the map of the current protected area network.
+
+## 3.1 Input data
+
+### Planning unit (and costs)
+
+```{r}
+
+pu <- rast("data/germ_adm/eea_AdminBoundaries/PlanningUnit_1km_epsg3035_CraftyBased.tif") # template for recreating the rasters after processing as dataframes
+
+
+```
+
+
+
+
+### Features
+
+
+```{r}
+
+load("results/final/validation_results/mean_ensemble_validation_aucnorm_final.Rdata",verbose = TRUE)
+
+species_names <- sort(all_ensemble_auc$species)
+
+```
+
+
+```{r}
+
+curr_preds_r_norm_outdir <- "results/final/curr_preds/sp_raster/pu_template/normalized"
+
+fut_preds_ssptpmean_raster_norm_outdir <- "results/final/fut_preds/ssp_tp_mean_fut_preds/sp_raster/normalized"
+all_fut_r <- list.files(fut_preds_ssptpmean_raster_norm_outdir,pattern = "\\.tif$",full.names = TRUE)
+
+
+
+curr_files <- file.path(curr_preds_r_norm_outdir, paste0(species_names,"_current_norm_preds.tif"))
+
+
+```
+
+
+#### SSP1-2.6 projections
+
+```{r}
+
+ssp126_fut1_files <- file.path(fut_preds_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp126_2041-2070_norm_preds.tif"))
+ssp126_fut2_files <- file.path(fut_preds_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp126_2071-2100_norm_preds.tif"))
+
+ssp126_priofiles <- c(curr_files,ssp126_fut1_files,ssp126_fut2_files)
+
+```
+
+
+```{r}
+
+ssp126_spp <- terra::rast(ssp126_priofiles)
+names(ssp126_spp) <- c(species_names,
+                       paste0(species_names, "_SSP126_Fut1"),
+                       paste0(species_names, "_SSP126_Fut2"))
+
+```
+
+
+
+#### SSP3-7.0 projections
+
+```{r}
+
+ssp370_fut1_files <- file.path(fut_preds_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp370_2041-2070_norm_preds.tif"))
+ssp370_fut2_files <- file.path(fut_preds_ssptpmean_raster_norm_outdir,paste0(species_names,"_ssp370_2071-2100_norm_preds.tif"))
+
+ssp370_priofiles <- c(curr_files,ssp370_fut1_files,ssp370_fut2_files)
+
+```
+
+
+```{r}
+
+ssp370_spp <- terra::rast(ssp370_priofiles)
+names(ssp370_spp) <- c(species_names,
+                       paste0(species_names, "_SSP370_Fut1"),
+                       paste0(species_names, "_SSP370_Fut2"))
+
+```
+
+
+
+### Budget
+
+
+```{r}
+
+#define area budget (unit: grid cells)
+
+budget.area <- round(0.1 * length(cells(pu)))
+
+budget.area
+
+```
+
+### Target
+
+```{r}
+
+
+# Relative target of 50% of normalized suitabiltie, assuming that suitabiilities represent population abundances normalized suitabiltiies represent relative abundances.
+#targets <- c(rep(0.5, 60)) # r
+targets <- rep(0.5,60) # 
+
+
+```
+
+
+### Weights
+
+
+```{r}
+
+
+vuln_weights <- c(1,3,3,2,1,1,4,1,1,4,
+                1,3,1,1,2,1,1,1,2,4)
+
+
+
+auc_weights <- all_ensemble_auc$AUC_norm
+
+period_weights <- c(current = 5, near = 3, far = 1)
+#vuln_factor <- round(sp_targets / 0.25)   # length 20
+
+weights <- c(auc_weights * vuln_weights * period_weights["current"],   # current
+             auc_weights * vuln_weights * period_weights["near"],       # near future
+             auc_weights * vuln_weights * period_weights["far"]
+             )# far future
+
+
+
+```
+
+
+
+
+## 3.2 Formulation (important for feature information)
+
+### SSP1-2.6 
+
+```{r}
+
+p_I_126 <- problem(pu, ssp126_spp) %>% 
+  add_min_shortfall_objective(budget = budget.area) %>% 
+  add_feature_weights(weights) %>%     
+  add_locked_out_constraints(locked_out_126_ins) %>% # l only possible because urban is static in CRAFTY
+  add_locked_in_constraints(locked_in_126) %>%
+  add_relative_targets(targets) %>%
+  add_gurobi_solver()  # gap = 0.1 if its okt o stay within 10% of optimality
+ 
+
+
+```
+
+
+
+### SSP3-7.0 
+
+```{r}
+
+p_I_370 <- problem(pu, ssp370_spp) %>% 
+  add_min_shortfall_objective(budget = budget.area) %>%
+  add_feature_weights(weights) %>%     
+  add_locked_out_constraints(locked_out_370_ins) %>% # l only possible because urban is static in CRAFTY
+  add_locked_in_constraints(locked_in_370) %>%
+  add_relative_targets(targets) %>%
+  add_gurobi_solver() # gap = 0.1 if its okt o stay within 10% of optimality
+  
+
+
+```
+
+
+### 3.3  Evaluation
+
+#### 3.3.1 Total network of protected areas in Germany
+
+
+
+```{r}
+
+PA_nourb_126 <- mask(ifel(is.na(PA_nourb_126), 0, PA_nourb_126), pu)
+PA_nourb_370 <- mask(ifel(is.na(PA_nourb_370), 0, PA_nourb_370), pu)
+
+eval_tcov_p_I_126_PA <- eval_target_coverage_summary(p_I_126, PA_nourb_126)
+eval_tcov_p_I_370_PA <- eval_target_coverage_summary(p_I_370, PA_nourb_370)
+
+```
+
+
+
+
+```{r}
+
+save(eval_tcov_p_I_126_PA,file = 'output/final/PriorisationSolutions/main/features_ssp126_PA_evaluation.Rdata')
+save(eval_tcov_p_I_370_PA,file = 'output/final/PriorisationSolutions/main/features_ssp370_PA_evaluation.Rdata')
+
+
+```
+
+
+#### 3.1.2 Existing strict protection sites
+
+
+```{r}
+
+StPA_nourb_126 <- rast("data/cdda/PrioInput/StPA_nourb_ssp126.tif")
+StPA_nourb_370 <- rast("data/cdda/PrioInput/StPA_nourb_ssp370.tif")
+
+StPA_nourb_126 <- mask(ifel(is.na(StPA_nourb_126 ), 0, StPA_nourb_126), pu)
+StPA_nourb_370 <- mask(ifel(is.na(StPA_nourb_370 ), 0, StPA_nourb_370 ), pu)
+
+```
+
+
+
+```{r}
+
+eval_tcov_p_I_126_strict <- eval_target_coverage_summary(p_I_126, StPA_nourb_126)
+eval_tcov_p_I_370_strict <- eval_target_coverage_summary(p_I_370, StPA_nourb_370)
+
+```
+
+
+
+```{r}
+
+save(eval_tcov_p_I_126_strict,file = 'output/final/PriorisationSolutions/main/features_ssp126_strict_evaluation.Rdata')
+save(eval_tcov_p_I_370_strict,file = 'output/final/PriorisationSolutions/main/features_ssp370_strict_evaluation.Rdata')
+
+
+```
+
+
+#### 3.1.3 High carbon ecosyystems
+
+```{r}
+
+og_nourb_126 <- rast("data/oldgrowth/PrioInput/Oldgrowth_Ger_binarized_042_nourub_ssp126.tif")
+
+og_nourb_370 <- rast("data/oldgrowth/PrioInput/Oldgrowth_Ger_binarized_042_nourub_ssp370.tif")
+
+peatland_3035 <- rast("data/peatland/CRAFTY_Extraction(peatland_crafty_3035.tif")
+
+
+highCarbEcos_126 <- max( 
+                 og_nourb_126, 
+                 peatland_3035, 
+                 na.rm = TRUE)
+
+highCarbEcos_370 <- max( 
+                 og_nourb_370, 
+                 peatland_3035, 
+                 na.rm = TRUE)
+
+```
+
+```{r}
+
+highCarbEcos_noUrb_nostrict_126 <- ifel(StPA_nourb_126 == 1, 0, highCarbEcos_126)
+highCarbEcos_noUrb_nostrict_370 <- ifel(StPA_nourb_370 == 1, 0, highCarbEcos_370)
+
+
+```
+
+
+```{r}
+
+eval_tcov_p_I_126_highCarbEcos <- eval_target_coverage_summary(p_I_126, highCarbEcos_noUrb_nostrict_126)
+eval_tcov_p_I_370_highCarbEcos <- eval_target_coverage_summary(p_I_370, highCarbEcos_noUrb_nostrict_370)
+
+```
+
+
+```{r}
+
+save(eval_tcov_p_I_126_highCarbEcos,file = 'output/final/PriorisationSolutions/main/features_ssp126_highCarbEcos_evaluation.Rdata')
+save(eval_tcov_p_I_370_highCarbEcos,file = 'output/final/PriorisationSolutions/main/features_ssp370_highCarbEcosevaluation.Rdata')
+
+
+```
+
+
+
+## 3.4 Assess target coverage across per spatial unit
+
+```{r}
+
+(SpeciesSelection_final <- read.csv("data/species/SpeciesLists/SpeciesSelection_final20.csv"))
+
+```
+
+### 3.4.1 Load Inside solution evaluation
+
+```{r}
+
+load('output/final/PriorisationSolutions/main/problemI_ssp126_solution_evaluation.Rdata',verbose = TRUE)
+load('output/final/PriorisationSolutions/main/problemI_ssp370_solution_evaluation.Rdata',verbose = TRUE)
+
+```
+### Merge evaluation results of all spatial units
+
+```{r}
+
+coverage_results_full <- list(eval_tcov_p_I_126, eval_tcov_p_I_370, eval_tcov_p_I_126_PA, eval_tcov_p_I_370_PA,eval_tcov_p_I_126_strict,eval_tcov_p_I_370_strict,eval_tcov_p_I_126_highCarbEcos,eval_tcov_p_I_370_highCarbEcos)
+
+coverage_results_full_comp <- lapply(coverage_results_full,function(x) {
+  x <- x %>%
+    separate(feature, into = c("genus","epitheton","ssp","tp"),
+             sep = "_", remove = FALSE) %>%
+    mutate(genus_epitheton = paste0(genus,"_",epitheton),
+            tp = coalesce(tp,"current")) %>%
+    select(-genus,-epitheton)
+             
+})
+
+names(coverage_results_full_comp) <- c("p_I_126", "p_I_370",  "PA_126", "PA_370","Strict_126","Strict_370","highCarbEcos_126","highCarbEcos_370")
+
+```
+
+
+
+```{r}
+
+coverage_results_full_comp_trait_merge <- lapply(coverage_results_full_comp, function(x) {
+  
+  merge <- x %>% left_join(
+    SpeciesSelection_final %>% 
+      select(genus_epitheton,  Habitat, TrophyLevel, Lifestyle, Index_1, AllBirdIndex, DDA_RedListCat
+      ),
+    by = "genus_epitheton" )
+  
+} 
+)
+
+names(coverage_results_full_comp_trait_merge) <- c("p_I_126", "p_I_370",  "PA_126", "PA_370")
+
+```
+
+
+
+```{r}
+
+coverage_results_full_comp_trait_merge_1 <- lapply(coverage_results_full_comp_trait_merge, function(x) {
+  x <- x %>%
+    mutate(HabitatType = case_when(
+      Habitat %in% c("Forest", "Woodland")        ~ "Forest",
+        Habitat %in% c("Wetland", "Riverine")       ~ "Wetland",
+        Habitat %in% c("Grassland", "Shrubland")    ~ "Open_SemiOpen"
+      )
+    )
+  
+})
+  
+
+names(coverage_results_full_comp_trait_merge_1) <- c("p_I_126", "p_I_370",  "PA_126", "PA_370","Strict_126","Strict_370","highCarbEcos_126","highCarbEcos_370")
+
+```
+
+
+
+### Merge evaluation tables per SSP
+
+
+```{r}
+
+ssp126_eval_res_full <- coverage_results_full_comp_trait_merge_1$p_I_126 %>%
+  left_join(coverage_results_full_comp_trait_merge_1$PA_126 %>% select(feature,absolute_held_PA = absolute_held,relative_held_PA = relative_held),by = "feature") %>%
+  left_join(coverage_results_full_comp_trait_merge_1$Strict_126 %>% select(feature,absolute_held_strict = absolute_held,relative_held_strict = relative_held),by = "feature") %>%
+  left_join(coverage_results_full_comp_trait_merge_1$highCarbEcos_126 %>% select(feature,absolute_held_highC = absolute_held,relative_held_highC = relative_held),by = "feature") 
+  
+  
+
+
+ssp370_eval_res_full <- coverage_results_full_comp_trait_merge_1$p_I_370 %>%
+  left_join(coverage_results_full_comp_trait_merge_1$PA_370 %>% select(feature,absolute_held_PA = absolute_held,relative_held_PA = relative_held),by = "feature") %>%
+  left_join(coverage_results_full_comp_trait_merge_1$Strict_370 %>% select(feature,absolute_held_strict = absolute_held,relative_held_strict = relative_held),by = "feature") %>%
+  left_join(coverage_results_full_comp_trait_merge_1$highCarbEcos_370 %>% select(feature,absolute_held_highC = absolute_held,relative_held_highC = relative_held),by = "feature") 
+
+```
+
+
+### Calculate species group level mean representation per time period and spatial unit
+
+```{r}
+
+
+ssp126_eval_res_habitattype <- ssp126_eval_res_full %>%
+  group_by(HabitatType,tp) %>%
+  summarize(mean_relative_held_sol = mean(relative_held),
+            mean_relative_held_PA = mean(relative_held_PA),
+            mean_relative_held_strict = mean(relative_held_strict),
+            mean_relative_held_highC = mean(relative_held_highC)
+  )
+            
+
+
+ssp370_eval_res_habitattype <- ssp370_eval_res_full %>%
+  group_by(HabitatType,tp) %>%
+   summarize(mean_relative_held_sol = mean(relative_held),
+            mean_relative_held_PA = mean(relative_held_PA),
+            mean_relative_held_strict = mean(relative_held_strict),
+            mean_relative_held_highC = mean(relative_held_highC)
+  )
+
+            
+```
+
+
+
+```{r}
+
+ssp126_eval_res_habitattype_perc <- ssp126_eval_res_habitattype %>%
+  mutate(Inside_sol_perc = 100 * mean_relative_held_sol,
+         Total_PA_perc = 100 * mean_relative_held_PA,
+         ExistingStrict_perc = 100 * mean_relative_held_strict,
+         HighCarbonEcosystems_perc = 100 * mean_relative_held_highC) %>%
+  select(-mean_relative_held_sol,-mean_relative_held_PA,-mean_relative_held_strict,-mean_relative_held_highC)
+
+
+ssp370_eval_res_habitattype_perc <- ssp370_eval_res_habitattype %>%
+  mutate(Inside_sol_perc = 100 * mean_relative_held_sol,
+         Total_PA_perc = 100 * mean_relative_held_PA,
+         ExistingStrict_perc = 100 * mean_relative_held_strict,
+         HighCarbonEcosystems_perc = 100 * mean_relative_held_highC) %>%
+  select(-mean_relative_held_sol,-mean_relative_held_PA,-mean_relative_held_strict,-mean_relative_held_highC)
+
+
+
+```
+
+
+
+```{r}
+
+eval_res_habitattypes_perc <- ssp126_eval_res_habitattype_perc %>%
+  mutate(Inside_sol_perc_ssp126 = Inside_sol_perc,
+         Total_PA_perc_ssp126      = Total_PA_perc,
+        ExistingStrict_perc_ssp126 = ExistingStrict_perc,
+        HighCarbonEcosystems_perc_ssp126 = HighCarbonEcosystems_perc
+        ) %>%
+  select(-Inside_sol_perc, -Total_PA_perc,-ExistingStrict_perc,-HighCarbonEcosystems_perc) %>%
+  left_join(
+    ssp370_eval_res_habitattype_perc  %>%
+       mutate(Inside_sol_perc_ssp370 = Inside_sol_perc,
+         Total_PA_perc_ssp370      = Total_PA_perc,
+        ExistingStrict_perc_ssp370 = ExistingStrict_perc,
+        HighCarbonEcosystems_perc_ssp370 = HighCarbonEcosystems_perc
+        )%>%
+      select(-Inside_sol_perc,, -Total_PA_perc, -ExistingStrict_perc,-HighCarbonEcosystems_perc),
+    by = c("HabitatType", "tp") 
+  ) %>%
+  arrange(HabitatType,tolower(tp))
+            
+```
+
+
+
+## 3.2 Create table with mean species group representation per spatial unit and time period
+
+
+```{r}
+(pu_km2 <- expanse(pu, unit = "km", byValue = TRUE)) # 361195
+
+
+(Inside_scenario_126_km2 <- expanse(p_I_126_s, unit = "km", byValue = TRUE)) # 36119
+(Inside_scenario_370_km2 <- expanse(p_I_370_s, unit = "km", byValue = TRUE)) # 36119
+
+(ExistingPAs_126_km2 <- expanse(PA_nourb_126, unit = "km", byValue = TRUE)) # 122190.7	
+(ExistingPAs_370_km2 <- expanse(PA_nourb_370, unit = "km", byValue = TRUE)) # 121185.7	
+
+(ExistingStrict_126_km2 <- expanse(StPA_nourb_126, unit = "km", byValue = TRUE)) # 1716.925	
+(ExistingStrict_370_km2 <- expanse(StPA_nourb_370, unit = "km", byValue = TRUE)) # 1716.127	
+
+(HighCarbon_126_km2 <- expanse(highCarbEcos_noUrb_nostrict_126, unit = "km", byValue = TRUE)) # 4729.327	
+(HighCarbon_370_km2 <- expanse(highCarbEcos_noUrb_nostrict_370, unit = "km", byValue = TRUE)) # 4729.327
+
+```
+
+Support by Claude (Anthropic)
+
+```{r}
+
+library(flextable)
+library(officer)
+
+
+tab <- eval_res_habitattypes_perc |>
+  ungroup() |>
+  mutate(
+    HabitatType = recode(HabitatType, Open_SemiOpen = "Openland"),
+    tp = recode(tp, current = "Current",
+                Fut1 = "2041\u20132070", Fut2 = "2071\u20132100")
+  ) |>
+  select(HabitatType, tp,
+         ends_with("ssp126"), ends_with("ssp370"))
+
+fmt <- function(x) format(round(x), big.mark = ",")
+
+get_km2 <- function(x) sum(x$area[x$value == 1])
+
+ext <- c(
+  Total_pu                         = get_km2(pu_km2),
+  Inside_sol_perc_ssp126           = get_km2(Inside_scenario_126_km2),
+  Inside_sol_perc_ssp370           = get_km2(Inside_scenario_370_km2),
+  Total_PA_perc_ssp126            = get_km2(ExistingPAs_126_km2 ),
+  Total_PA_perc_ssp370            = get_km2(ExistingPAs_370_km2 ),
+  ExistingStrict_perc_ssp126       = get_km2(ExistingStrict_126_km2),
+  ExistingStrict_perc_ssp370       = get_km2(ExistingStrict_370_km2),
+  HighCarbonEcosystems_perc_ssp126 = get_km2(HighCarbon_126_km2),
+  HighCarbonEcosystems_perc_ssp370 = get_km2(HighCarbon_370_km2)
+)
+ext8    <- ext[names(tab)[3:10]]
+pct_txt <- paste0(format(round(ext8 / ext[["Total_pu"]] * 100, 1), nsmall = 1, trim = TRUE), "%")
+
+ext_txt <- paste0(unname(fmt(ext8)), "\n(", pct_txt, ")")
+
+# usable width on A4 portrait with 2.54 cm margins ≈ 6.3 in
+tab_width <- 6.3
+
+apa_ft <- flextable(tab) |>
+  set_header_labels(
+    HabitatType                        = "Species group",
+    tp                                 = "Time period",
+    Inside_sol_perc_ssp126  = "Prioritzed 10% for strict protection", 
+    HighCarbonEcosystems_perc_ssp126 = "High-carbon sites not in StPAs",
+    ExistingStrict_perc_ssp126    = "Existing StPAs network",
+    Total_PA_perc_ssp126        = "Existing PA network",
+    Inside_sol_perc_ssp370   = "Prioritzed 10% for strict protection",
+    HighCarbonEcosystems_perc_ssp370 = "High-carbon sites not in StPAs",
+    ExistingStrict_perc_ssp370    = "Existing StPAs network",
+    Total_PA_perc_ssp370      = "Existing PA network"
+  ) |>
+  add_header_row(values = c("", "SSP1-2.6", "SSP3-7.0"), colwidths = c(2, 4, 4)) |>
+  add_header_row(values = c("", "Proportion of the planning region*s total available habitat quality"),
+                 colwidths = c(2, 8)) |>
+    add_header_row(values = c("Spatial extent [km\u00b2]", ext_txt),
+                 colwidths = c(2, rep(1, 8)), top = FALSE) |>
+  italic(i = 4, part = "header") |>
+  compose(i = 3, j = c(3, 7), part = "header",
+          value = as_paragraph(as_i("Inside"), " scenario")) |>
+  colformat_double(digits = 2) |> 
+  compose(i = 3, j = c(3, 7), part = "header",
+          value = as_paragraph(as_i("Inside"), " scenario")) |>
+  colformat_double(digits = 2) |>
+  merge_v(j = "HabitatType") |>
+  valign(j = "HabitatType", valign = "top") |>
+  font(fontname = "Times New Roman", part = "all") |>
+  fontsize(size = 10, part = "all") |>
+  align(align = "center", part = "header") |>
+  align(j = 1:2, align = "left", part = "all") |>
+  align(j = 3:10, align = "center", part = "body") |>
+    border_remove() |>
+  hline_top(border = fp_border(width = 1), part = "header") |>
+  hline(i = 1, j = 3:10, border = fp_border(width = 0.5), part = "header") |>
+  hline(i = 2, j = 3:6,  border = fp_border(width = 0.5), part = "header") |>
+  hline(i = 2, j = 7:10, border = fp_border(width = 0.5), part = "header") |>
+  hline_bottom(border = fp_border(width = 1), part = "header") |>
+  hline_bottom(border = fp_border(width = 1), part = "body") |>
+  # clear separation between SSP1-2.6 and SSP3-7.0
+  hline(i = 3, j = 1:10, border = fp_border(width = 0.5), part = "header") |>   
+  vline(i = 2:4, j = 6, border = fp_border(width = 0.75), part = "header") |>   
+  # tighter header so labels don't get cut
+  fontsize(size = 10, i = 3, part = "header") |>
+  padding(padding.left = 2, padding.right = 2, part = "all") |>
+  set_table_properties(layout = "fixed") |>
+  width(j = 1, width = 0.85) |>
+  width(j = 2, width = 0.8) |>
+  width(j = 3:10, width = (tab_width - 1.65) / 8) |>
+  add_footer_lines("") |>
+  compose(i = 1, part = "footer",
+          value = as_paragraph(
+            as_i("Note."),
+            " Values are mean proportions of total habitat suitability sums  covered by the respective spatial unit, averaged across species within each habitat type.")) |>
+  fontsize(size = 10, part = "footer") |>
+  font(fontname = "Times New Roman", part = "footer")
+
+dir.create("results/final/figures/priorisation/Tables", recursive = TRUE, showWarnings = FALSE)
+
+save_as_docx(
+  apa_ft,
+  path = "results/final/figures/priorisation/Tables/main_priorisation_eval_compfull_newest.docx")
+
+```
+
+

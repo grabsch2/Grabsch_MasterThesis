@@ -1,0 +1,229 @@
+---
+title: "Land-use pooling and trends over time"
+output: html_notebook
+---
+
+
+# 1 Preparation
+
+## 1.1 Packages
+
+```{r}
+
+library(tidyverse)
+library(terra)
+library(flextable)
+library(officer)
+
+```
+
+
+## 1.2 Load data
+
+
+```{r}
+
+ssp126_lu_r_p_11cl_pu <- rast("data/env/landuse/processed/crafty_ssp126A_11cl_pu.tif")
+
+ssp370_lu_r_p_11cl_pu <- rast("data/env/landuse/processed/crafty_ssp370A_11cl_pu.tif")
+
+```
+
+
+
+```{r}
+
+
+# reading in my crafty pooling file, dont know but i really struggled to read it in easier from this file
+crafty <- read.csv2('data/env/landuse/PrediktorSets.csv',
+                    fileEncoding = "Windows-1252",  
+                    check.names = FALSE,
+                    strip.white = TRUE,
+                    stringsAsFactors = FALSE)
+
+crafty[] <- lapply(crafty, function(x) {
+  if (is.character(x)) {
+    x <- gsub("\u00a0", " ", x, fixed = TRUE)
+    x <- trimws(gsub("\\s+", " ", x))
+  }
+  x
+})
+
+```
+
+
+
+
+# 2 Pooling scheme table
+
+
+
+```{r}
+
+crafty$Pool_name <- trimws(gsub("\\s+", " ", crafty$Pool_name))
+
+table <- crafty[, c("CRAFTY_class", "Agent Type", "Pool_class", "Pool_name")]
+names(table) <- c("CRAFTY class", "Agent type", "Pool class", "Pool name")
+
+rule <- fp_border(color = "black", width = 1)
+
+ft <- flextable(table) |>
+  font(fontname = "Times New Roman", part = "all") |>
+  fontsize(size = 11, part = "all") |>
+  border_remove() |>
+  hline_top(border = rule, part = "header") |>
+  hline_bottom(border = rule, part = "header") |>
+  hline_bottom(border = rule, part = "body") |>
+  align(j = c("CRAFTY class", "Pool class"), align = "center", part = "all") |>
+  align(j = c("Agent type", "Pool name"), align = "left", part = "all") |>
+  padding(padding.top = 2, padding.bottom = 2, part = "all") |>
+  autofit()
+
+
+
+doc <- read_docx() |>
+  body_add_flextable(ft)
+  
+
+#print(doc, target = "output/final/crafty_pool_table/table_crafty_pooling.docx")
+
+```
+
+
+
+
+
+# 3 Figure for annual change
+
+
+
+```{r}
+
+lu_names <- crafty[, c("Pool_class", "Pool_name")]
+
+lu_names_distinct <- lu_names %>%
+  distinct()
+
+years <- paste0("landuse_", 2019:2100)  
+
+```
+
+
+```{r}
+
+
+ssp_126_exp <- data.frame(Pool_class = 1:11)
+
+for (y in years) {
+  y_exp <- expanse(ssp126_lu_r_p_11cl_pu[[y]], unit = "km", byValue = TRUE)
+  ssp_126_exp[[y]] <- y_exp$area[match(ssp_126_exp$Pool_class, y_exp$value)]
+}
+
+# proportion per year
+lu_share <- ssp_126_exp |>
+  left_join(lu_names_distinct, by = "Pool_class") |>
+  pivot_longer(all_of(years), names_to = "year", values_to = "area_km2") |>
+  mutate(
+    year      = as.integer(sub("landuse_", "", year)),
+    area_km2  = replace_na(area_km2, 0),        
+    Pool_name = factor(Pool_name, levels = lu_names_distinct$Pool_name[order(lu_names_distinct$Pool_class)])
+  ) |>
+  group_by(year) |>
+  mutate(share = area_km2 / sum(area_km2) * 100) |>
+  ungroup()
+
+
+theme_apa <- function(base_size = 11, base_family = "Arial") {
+  theme_classic(base_size = base_size, base_family = base_family) +
+    theme(
+      text             = element_text(colour = "black"),
+      axis.text        = element_text(colour = "black", size = base_size),
+      axis.title       = element_text(colour = "black", size = base_size),
+      axis.line        = element_line(colour = "black", linewidth = 0.5),
+      axis.ticks       = element_line(colour = "black", linewidth = 0.5),
+      panel.background = element_blank(),
+      panel.grid       = element_blank(),
+      plot.background  = element_blank(),
+      legend.position  = "right",
+      legend.title     = element_text(size = base_size),
+      legend.text      = element_text(size = base_size - 1),
+      legend.key.size  = unit(0.45, "cm"),
+      legend.background = element_blank(),
+      plot.title       = element_blank()   
+    )
+}
+
+lu_cols <- c(
+  "Water"                = "#1F78B4",  
+  "Unmanaged"            = "#8B5A2B",  
+  "Urban"                = "#808080",  
+  "Peatland"             = "#7B3FA0",  
+  "Conserved forest"     = "#14532D",  
+  "Extensive forest"     = "#43A047",  
+  "Intensive forest"     = "#B5E48C",  
+  "Extensive pastoral"   = "#D95F02",  
+  "Intensive pastoral"   = "#FDBF6F",  
+  "Extensive crops"      = "#E6B800", 
+  "Intensive crops"      = "#FFF59D"   
+)
+
+
+p <- ggplot(lu_share, aes(x = year, y = share, fill = Pool_name)) +
+  geom_area(position = position_stack(reverse = TRUE),
+            colour = "white", linewidth = 0.15) +
+  scale_x_continuous(breaks = seq(2020, 2100, 10), expand = c(0, 0)) +
+  scale_y_continuous(breaks = seq(0, 100, 20), limits = c(0, 100), expand = c(0, 0)) +
+  scale_fill_manual(values = lu_cols) +
+  guides(fill = guide_legend(reverse = TRUE)) +
+  labs(x = "Year", y = "Percentage share (%)", fill = "Pool name") +
+  theme_apa()
+
+p
+
+ggsave("lu_share_ssp126.png", p, width = 6.5, height = 4, units = "in", dpi = 300)
+ ggsave("lu_share_ssp126.pdf", p, width = 6.5, height = 4, units = "in", device = cairo_pdf)
+
+
+```
+
+
+
+```{r}
+
+ssp_370_exp <- data.frame(Pool_class = 1:11)
+
+for (y in years) {
+  y_exp <- expanse(ssp370_lu_r_p_11cl_pu[[y]], unit = "km", byValue = TRUE)
+  ssp_370_exp[[y]] <- y_exp$area[match(ssp_370_exp$Pool_class, y_exp$value)]
+}
+
+#  proportion per year
+lu_share <- ssp_370_exp |>
+  left_join(lu_names_distinct, by = "Pool_class") |>
+  pivot_longer(all_of(years), names_to = "year", values_to = "area_km2") |>
+  mutate(
+    year      = as.integer(sub("landuse_", "", year)),
+    area_km2  = replace_na(area_km2, 0),          # class absent in a year = 0
+    Pool_name = factor(Pool_name, levels = lu_names_distinct$Pool_name[order(lu_names_distinct$Pool_class)])
+  ) |>
+  group_by(year) |>
+  mutate(share = area_km2 / sum(area_km2) * 100) |>
+  ungroup()
+
+p <- ggplot(lu_share, aes(x = year, y = share, fill = Pool_name)) +
+  geom_area(position = position_stack(reverse = TRUE),
+            colour = "white", linewidth = 0.15) +
+  scale_x_continuous(breaks = seq(2020, 2100, 10), expand = c(0, 0)) +
+  scale_y_continuous(breaks = seq(0, 100, 20), limits = c(0, 100), expand = c(0, 0)) +
+  scale_fill_manual(values = lu_cols) +
+  guides(fill = guide_legend(reverse = TRUE)) +
+  labs(x = "Year", y = "Percentage share (%)", fill = "Pool name") +
+  theme_apa()
+
+p
+
+ggsave("lu_share_ssp370.png", p, width = 6.5, height = 4, units = "in", dpi = 300)
+ ggsave("lu_share_ssp370.pdf", p, width = 6.5, height = 4, units = "in", device = cairo_pdf)
+
+```
+

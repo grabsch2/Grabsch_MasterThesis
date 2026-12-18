@@ -1,0 +1,460 @@
+---
+title: "02a dummy cell creation"
+output: html_notebook
+---
+
+
+
+
+# 1 Preparation
+
+
+## 1.1 Packages
+
+
+```{r}
+
+library(terra)
+library(tidyverse)
+library(ggplot2)
+
+```
+
+
+
+
+## 1.2 Load species-environment data
+
+```{r}
+# Path to the dataframes, that contain thinned species + environmental data
+sp_env_df_outdir <- "data/thinned/final/dataframes"
+(thinned_files <- list.files(sp_env_df_outdir, full.names = TRUE))
+
+```
+
+```{r}
+
+
+thinned_list <- list()
+
+for (i in seq_along(thinned_files)) {
+
+df <- readRDS(thinned_files[i])
+
+
+thinned_list[[i]] <- df
+
+}
+
+# Naming based only on genus_epitheton
+names(thinned_list) <- sub("_env\\.rds$", "", basename(thinned_files))
+
+```
+
+
+
+
+## 2 Exploratory visualizations
+
+
+## 2.1 Spatial distribution of presences and background
+
+```{r}
+
+
+lapply(names(thinned_list), function(species_name) {
+  
+  data <- thinned_list[[species_name]]
+  # Planning unit polygon in projected crs epsg: 3035 as base layer.
+  plot(pu_cr_poly_3035 <- vect("data/germ_adm/eea_AdminBoundaries/PlanningUnit_poly_1km_epsg3035_CraftyBased.shp"), 
+       col = 'grey90', legend = FALSE,
+       main = paste("Point Distribution -", species_name))
+  
+  points(data[, 2:3], 
+         pch = 19, 
+         col = c('black', 'red'), 
+         cex = 0.3)
+  
+
+  legend("bottom", 
+         legend = c("Background (0)", "Presence (1)"),
+         col = c("black", "red"),
+         pch = 19,
+         bg = "white")
+})
+
+
+
+
+
+```
+
+## 2.2 Proportional land-use class representation over presences and background 
+
+
+```{r}
+
+occ_per_landuse_list <- list()
+
+for (sp in names(thinned_list)) {
+  
+  df <- thinned_list[[sp]]
+  df_occ_lu <- df %>% 
+    select(occ,landuse)  %>%
+    mutate(
+      occ = factor(occ, levels = c(0, 1)
+                   )) %>%
+    count(occ,landuse, name = "number") %>% # Get the number of records per combination of occ and landuse
+    group_by(occ) %>%  # To get the sum of "Wnumber" across landuse classes seperately for presences and background
+    mutate(perc = number * 100 / sum(number)) %>% # Calculates the share of presences/background per landuse class
+    ungroup() 
+    
+  occ_per_landuse_list[sp] <- df_occ_lu
+  
+  
+  p <- ggplot(df_occ_lu, aes(x = landuse, y = perc, fill = occ)) +
+    geom_col(position = position_dodge(width = 0.9), width = 0.8) +
+    scale_fill_manual(values = c("0" = "grey60", "1" = "red"),
+                      labels = c("Background", "Presence")) +
+    labs(title = sp, x = "Landuse class",
+         y = "Percentage (%) of occ. class", fill = "occ") +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  
+  print(p)
+  
+  ggsave(filename = paste0(sp, "_occlanduse.png"), plot = p, width = 8, height = 6,path = "results/final/figures/predictor_plotting")
+}
+
+
+```
+
+
+
+
+
+
+
+## 2.3 Climate predictor value distribution and quantiles
+
+
+```{r}
+
+
+quantiles_by_species <- function(df) {
+  
+  df$occ <- as.factor(df$occ)
+  quantiles <- list()
+  
+  for (i in 6:9) { # Climate variables
+    
+    col <- names(df)[i]
+    
+    quantiles[[col]] <- df %>%
+      group_by(occ) %>%
+      summarise(
+        min = min(.data[[col]], na.rm = TRUE),
+        q5 = quantile(.data[[col]], probs = 0.05, na.rm = TRUE),
+        median = quantile(.data[[col]], probs = 0.50, na.rm = TRUE),
+        q95 = quantile(.data[[col]], probs = 0.95, na.rm = TRUE),
+        max = max(.data[[col]], na.rm = TRUE),
+        .groups = "drop"
+      )
+  }
+  
+  # Combine results from all four variables, add new column "variable" 
+  quantiles_df <- bind_rows(quantiles, .id = "variable")
+  
+  return(quantiles_df)
+}
+
+
+quantiles_by_species_list <- lapply(thinned_list,quantiles_by_species)
+
+names(quantiles_by_species_list) <- sub( "_env\\.rds$","",basename(thinned_files))
+
+```
+
+
+
+
+
+
+
+```{r}
+
+# Processing of 
+for (sp in names(thinned_list)) {
+  
+  df <- thinned_list[[sp]] # Species + environmental data
+  df$occ <- as.factor(df$occ)
+  quantiles_sp <- quantiles_by_species_list[[sp]] # Quantiles per occ class and variable for one species per loop
+  for (var in names(df[6:9])) { # Loop through the climate variable colummns
+    
+    quantiles_var <- quantiles_sp %>% filter(variable == var) #  Per variable
+    
+
+
+    plot <- ggplot(df, aes(x = .data[[var]], fill = occ, colour = occ)) +
+      geom_density(alpha = 0.6, adjust = 1) +   
+      scale_fill_manual(values = c("0" = "black", "1" = "red"),
+                        name = "Occurrence state",
+                        labels = c("0" = "Background", "1" = "Presence")) +
+      scale_colour_manual(values = c("0" = "black", "1" = "red"),
+                          guide = "none") +
+      geom_vline(data = quantiles_var,aes(xintercept = min,colour = occ),linetype = "solid",size = 1) + 
+      geom_vline(data = quantiles_var,
+                 aes(xintercept = q5, colour = occ),
+                 linetype = "dashed", size = 0.8) +
+      geom_vline(data=quantiles_var,aes(xintercept = median,color= occ),linetype="solid",size = 0.8) +
+      geom_vline(data = quantiles_var,
+                 aes(xintercept = q95, colour = occ),
+                 linetype = "dashed", size = 0.8) +
+      geom_vline(data = quantiles_var,aes(xintercept = max,colour = occ),linetype = "solid",size = 1) +
+      labs(x = var, y = "Density",
+           title = paste("Density distribution of",var,"-",sp)) +
+      theme_minimal()
+    
+      print(plot)
+
+   ggsave(filename = paste0(sp, "_", var, ".png"), plot = plot, width = 8, height = 6,path = "results/final/figures/predictor_plotting")
+  }
+
+
+}
+
+```
+
+
+
+BIO4 = Temperature Seasonality (standard deviation ×100)
+
+
+BIO15 = Precipitation Seasonality (Coefficient of Variation)
+
+
+
+# 3 Dummy cell creation
+
+The objective is to select a variable value per species that is most likely to be a value, that is found on background data locations. 
+In a first step a quantile_difference_list is computed: 
+  1. I calculate per species and variable the 5% and the 95% quantiles separetly for presence and background data. 
+  2. I subtract the quantile values of background data from the analog quantile of the presence group per species and variable.
+  
+
+## 3.1 Quantile difference calculations
+
+```{r}
+
+quantile_differences_list <- list()
+
+for (sp in names(thinned_list)) {
+  
+  df <- thinned_list[[sp]]
+  
+  quantiles <- data.frame()
+  
+    for (var in names(df[6:9])) {
+    
+    #   1. I calculate per species and variable the 5% and the 95% quantiles separetly for presence and background data. 
+    q5_1  <- quantile(df[[var]][as.character(df$occ) == "1"], 0.05, na.rm = TRUE)
+    q95_1 <- quantile(df[[var]][as.character(df$occ) == "1"], 0.95, na.rm = TRUE)
+    q5_0  <- quantile(df[[var]][as.character(df$occ) == "0"], 0.05, na.rm = TRUE)
+    q95_0 <- quantile(df[[var]][as.character(df$occ) == "0"], 0.95, na.rm = TRUE)
+    
+    # 2. I subtract the quantile values of background data from the analog quantile of the presence group per species and variable.
+    quantiles<- rbind(quantiles, data.frame(
+      variable = var,
+      dif_q5   = q5_1  - q5_0,
+      dif_q95  = q95_1 - q95_0,
+      row.names = NULL
+    ))
+    }
+  
+  
+  quantile_differences_list[[sp]] <- quantiles
+  
+}
+
+names(quantile_differences_list) <- sub("_env\\.rds$", "", basename(thinned_files))
+
+
+
+```
+
+```{r}
+quantile_differences_list
+```
+
+
+In a second step the decision is taken based on the differences in quantiles that were written to the quantile_differences_list:
+
+  1. I compare the differences in quantiles, as a larger difference between quantiles indicates, whether the values between presence and background locations differ more 
+across the smaller value range ( |q5 difference| > | q95 difference |) or across the higher values per variable and species ( |q5 difference| <  | q95 difference |).
+
+  2. Extract the sign of the greater difference quantile.
+   
+  3. Five alternatives to select the dummy value. 
+ 
+   a) I - When the data differ more in the lower value range (q5) and have a positive sign (q5 of presences > q5 of background), this indicates that the     minimal value of the background is            very unlikely to be represented in the presence data for that species and variable.
+      II -  In case of larger difference for q5 and  negative sign (presence < background), the max value of the background will be selected. 
+  
+   b) I - When the data differ more in the higher value range (q95) and have a negative sign (q95 of presence < q95 of background), this indicates that the maximum value of the background is             very unlikely to be represented in the presence data for the species and variable.
+      II - In case of larger difference for q95 and a positive sign (q95 presence > q95 background), the minimal value of the background will be selected.
+      
+  c) No differences -> mean of background
+      
+
+## 3.2 Quantile-difference based decision rules
+
+```{r}
+
+
+dummy_value_decision <- function(df) {
+  
+  df %>%
+    mutate(
+      #  1. I compare the differences in quantiles, as a larger difference between quantiles indicates, whether the values between presence and background locations differ more  across the smaller value range ( |q5 difference| > | q95 difference |) or across the higher values per variable and species ( |q5 difference| <  | q95 difference |).
+    greater_abs_dif = 
+      ifelse(abs(dif_q5) > abs(dif_q95), "q5", 
+      ifelse(abs(dif_q5) < abs(dif_q95), "q95", "equal")),
+    
+    # 2. Extract the sign of the greater difference quantile.
+    sign_greater = 
+      ifelse(greater_abs_dif == "q5", sign(dif_q5), 
+      ifelse(greater_abs_dif == "q95", sign(dif_q95),0)),
+    
+    
+    # 3. Five alternatives to select the dummy value. 
+    dummy_value = 
+      
+      #  a) I - When the data differ more in the lower value range (q5) and have a positive sign (q5 of presences > q5 of background), this indicates that the     minimal value of the                         background is very unlikely to be represented in the presence data for that species and variable.  
+      #     II -  In case of larger difference for q5 and  negative sign (presence <                     background), the max value of the background will be selected. 
+      
+      ifelse(greater_abs_dif == "q5" & sign_greater == 1, "min",
+      ifelse(greater_abs_dif == "q5" & sign_greater == -1, "max",
+             
+      #  b) I - When the data differ more in the higher value range (q95) and have a negative sign (q95 of presence < q95 of background), this indicates that the maximum value of the background                   is very unlikely to be represented in the presence data for the species and variable.
+      #     II - In case of larger difference for q95 and a positive sign (q95 presence > q95 background), the minimal value of the background will be selected.
+             
+      ifelse(greater_abs_dif == "q95" & sign_greater == 1, "min",
+      ifelse(greater_abs_dif == "q95" & sign_greater == -1, "max",
+      
+      #  c) No differences -> mean of background
+      ifelse(greater_abs_dif == "equal", "mean", NA)))))
+        )
+
+}
+
+
+
+
+dummy_decis <- lapply(quantile_differences_list,dummy_value_decision)
+names(dummy_decis) <- sub("_env\\.rds$", "", basename(thinned_files))
+
+
+
+```
+
+
+## 3.3 Dummy cell value extraction
+
+In the final step the dummy values get extracted based on the descion (column dummy_value from dfs in dummy_decis).
+
+```{r}
+
+
+dummy_prep_extraction <- function(df,thinned) {
+  
+  df <- df %>%
+    
+  rowwise() %>% # works only because values in $variable from acci_dummyprep have the name strings as colummns in acci_thinned
+  mutate(
+    extracted_value = ifelse(
+      dummy_value == "min",
+      min(thinned[[variable]][thinned$occ == 0], na.rm = TRUE), # take variable string of respective row 
+      ifelse(
+        dummy_value == "max",
+        max(thinned[[variable]][thinned$occ == 0], na.rm = TRUE),
+        ifelse(
+          dummy_value == "mean",
+          mean(thinned[[variable]][thinned$occ == 0], na.rm = TRUE),
+          NA_real_
+        )
+      )
+    )
+  ) %>%
+  ungroup()
+  rm(thinned)
+  
+  df <- df[order(as.numeric(gsub("bio_","",df$variable))),]
+  df
+ 
+}
+
+
+
+dummy_prep_extract_list <- Map(dummy_prep_extraction,dummy_decis,thinned_list)
+names(dummy_prep_extract_list) <- sub("_env\\.rds$", "", basename(thinned_files))
+
+
+```
+
+```{r}
+dummy_prep_extract_list
+
+```
+
+
+## Final dummy row creation
+
+
+```{r}
+
+lu_dummy_prep <- function(dummy_prep,lu_vect) {
+  
+  lu_vect <- c(1:11)
+  dummy_df <- data.frame(landuse = lu_vect, occ = 0)
+  
+  for (i in seq_len(nrow(dummy_prep))) {
+    var_name <- dummy_prep$variable[i]
+    val      <- dummy_prep$extracted_value[i]
+    dummy_df[[var_name]] <- val
+  }
+  
+  dummy_df
+}
+
+dummy_rows_list <- lapply(dummy_prep_extract_list, lu_dummy_prep)
+names(dummy_rows_list) <- names(dummy_prep_extract_list)
+
+```
+
+
+
+
+```{r}
+
+dummy_rows_list <- lapply(dummy_rows_list, function(x) {
+  x$landuse <- as.factor(x$landuse)
+  x$occ <- as.double(x$occ)
+  x
+}
+)
+
+```
+
+
+
+
+
+
+```{r}
+
+#save(dummy_rows_list,file="data/dummyrows/final/DummQDif_finalRdata")
+
+```
+
+
+
+
